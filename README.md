@@ -63,6 +63,7 @@ Nothing in the driver quantifies that waste. Overwatt does: it samples the board
 
 - **Savings model.** Per-sample estimate of the power needed for a target FPS, bounded by the driver's real limits. Reported as watts, percent and kWh per year.
 - **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game process, so anti-cheat is not involved.
+- **Uncapped stretches.** Finds the parts of a session where the frame rate ran far above your target (often menus and loading screens) and what they cost in watts. Game-agnostic: it uses only measured FPS, power and your target.
 - **Diagnostics.** High idle draw (with likely causes), thermals and VRAM pressure.
 - **Desktop app.** Live power, FPS, load and temperature while you play; results, history and a one-click shareable report.
 - **CLI.** Scriptable sessions with JSON output, for benchmarking and automation.
@@ -227,8 +228,8 @@ Not yet. Telemetry sits behind the `GpuSource` trait, so a new backend is a well
 - [x] Read-only telemetry, per-game FPS, savings model, diagnostics
 - [x] Desktop app with installer, history and shareable reports
 - [x] CLI with JSON sessions and an offline HTML report
+- [x] Uncapped-stretch detection (menus, loading screens) for any game
 - [ ] **Adaptive mode**: hold the target FPS by lowering the power limit, under the rules in [SAFETY.md](SAFETY.md)
-- [ ] **Gameplay vs. menus**: report gameplay separately from menus and loading screens, which often render uncapped
 - [ ] **Hybrid advisor**: move light apps to the CPU's integrated graphics
 - [ ] AMD and Linux backends
 - [ ] Community dataset of FPS per watt by GPU and game

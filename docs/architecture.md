@@ -64,6 +64,15 @@ drop, so power falls faster than linearly. The estimate never goes below the
 driver's minimum limit, because a power limit is the only control Overwatt
 will ever use.
 
+## Uncapped stretches
+
+Samples with a known frame rate are split at `2 × target FPS`. If at least 10% of them
+(and at least 10 samples) are above that line, the summary reports their share, average
+FPS and average power against the rest of the session, as `summary.uncapped` and an
+`uncapped-fps` finding. The rule uses only measured FPS, power and the user's target, so
+it behaves the same for every game; menus and loading screens are named only as the
+usual cause, never asserted.
+
 ## Session format
 
 `samples.jsonl`: one JSON object per line.

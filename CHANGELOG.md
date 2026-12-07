@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- **Uncapped stretches**: sessions now report the time spent above twice the target frame rate
+  (typically menus and loading screens that render without a frame limit), its average FPS and
+  power against the rest of the session, and how to remove that waste with a frame-rate cap.
+  Game-agnostic, available in the app, the CLI and `overwatt-report`. New `summary.uncapped` field;
+  older sessions still load.
+
 ## [0.2.2] - 2026-12-07
 
 ### Fixed

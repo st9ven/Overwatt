@@ -1,6 +1,6 @@
 [package]
 name = "overwatt-agent"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 authors = ["st9ven"]
 description = "Read-only GPU telemetry agent that measures how much power your games actually need."
