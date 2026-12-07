@@ -11,6 +11,7 @@ from .charts import Chart, RefLine, Series, render
 from .session import Session
 
 TITLES = {
+    "eco-applied": "Eco mode",
     "power-headroom": "Power headroom",
     "uncapped-fps": "Uncapped frame rate",
     "high-idle-power": "High idle power",
@@ -137,6 +138,27 @@ def _tile(label: str, value: str, unit: str = "") -> str:
     return f'<div class="tile"><div class="k">{escape(label)}</div><div class="v">{value}{u}</div></div>'
 
 
+def _eco_hero(s: dict[str, Any], samples: list[dict[str, Any]]) -> str | None:
+    """Headline for eco sessions: measured draw with eco on, no guessed counterfactual."""
+    eco = s.get("eco")
+    rows = [r for r in samples if r.get("power_limit_w") is not None and r.get("power_w") is not None]
+    if not eco or not rows:
+        return None
+    power = sum(r["power_w"] for r in rows) / len(rows)
+    limit = sum(r["power_limit_w"] for r in rows) / len(rows)
+    fps_rows = [r["fps"] for r in rows if r.get("fps") is not None]
+    fps = (
+        f"at {sum(fps_rows) / len(fps_rows):.0f} FPS against a {s.get('target_fps', 60):.0f} FPS target. "
+        if fps_rows
+        else ""
+    )
+    return (
+        f'<section class="hero"><div class="big">{power:.0f} W</div><p><b>Average draw while eco mode was '
+        f"limiting power</b>, {fps}The limit averaged {limit:.0f} W instead of {eco.get('ceiling_w', 0):.0f} W. "
+        "<b>The original limit was restored when the session ended.</b></p></section>"
+    )
+
+
 def _hero(s: dict[str, Any]) -> str:
     pct, watts = s.get("est_savings_pct"), s.get("est_savings_w")
     target = s.get("target_fps", 60)
@@ -203,6 +225,12 @@ def _table(session: Session) -> str:
 def build_charts(session: Session) -> list[Chart]:
     target = float(session.summary.get("target_fps", 60))
     gpu = session.summary.get("gpu", {})
+    limit = session.series("power_limit_w")
+    eco_series = (
+        [Series("Eco limit", limit, "var(--good)", dashed=True)]
+        if any(v is not None for _, v in limit)
+        else []
+    )
     charts = [
         Chart(
             "Power draw",
@@ -210,7 +238,8 @@ def build_charts(session: Session) -> list[Chart]:
             [
                 Series("Measured", session.series("power_w"), "var(--series-1)"),
                 Series("Needed for target", session.series("est_cap_w"), "var(--series-2)", dashed=True),
-            ],
+            ]
+            + eco_series,
             ref=RefLine(float(gpu["min_power_limit_w"]), "Driver min")
             if gpu.get("min_power_limit_w")
             else None,
@@ -262,7 +291,7 @@ def render_html(session: Session) -> str:
 <header><div><h1>GPU efficiency report</h1>
 <p class="sub">{escape(session.gpu_name)} · {hours:.1f} min session · target {s.get("target_fps", 60):.0f} FPS</p>
 </div><span class="badge">Observe-only · nothing was changed</span></header>
-{_demo_banner(s)}{_hero(s)}
+{_demo_banner(s)}{_eco_hero(s, session.samples) or _hero(s)}
 <div class="tiles">{tiles}</div>
 <h2>Findings</h2>{_findings(s.get("findings", []))}
 <h2>Session timeline</h2>{charts}

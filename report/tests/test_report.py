@@ -107,3 +107,21 @@ def test_overlapping_labels_are_spread_apart():
     ys = sorted(lb[0] for lb in labels)
     assert all(b - a >= 14 for a, b in itertools.pairwise(ys))
     assert ys[0] >= 10 and ys[-1] <= 200
+
+
+def test_eco_session_shows_limit_line(session_dir: Path):
+    lines = (session_dir / "samples.jsonl").read_text().splitlines()
+    rows = [json.loads(x) for x in lines]
+    for r in rows[30:60]:
+        r["power_limit_w"] = 130.0
+    (session_dir / "samples.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    summary = json.loads((session_dir / "summary.json").read_text())
+    summary["eco"] = {"ceiling_w": 225.0, "lowest_limit_w": 130.0, "changes": 3, "performance_restores": 0}
+    (session_dir / "summary.json").write_text(json.dumps(summary))
+    html = render_html(load(session_dir))
+    assert "Eco limit" in html
+    assert "Average draw while eco mode was limiting power" in html
+
+
+def test_sessions_without_eco_have_no_limit_line():
+    assert "Eco limit" not in render_html(load(FIXTURE))

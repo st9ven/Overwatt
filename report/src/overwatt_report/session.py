@@ -20,6 +20,7 @@ SAMPLE_FIELDS = (
     "fps",
     "app",
     "est_cap_w",
+    "power_limit_w",
 )
 
 
