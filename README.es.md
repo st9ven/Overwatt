@@ -11,12 +11,14 @@
   Solo lectura, sin conexión y seguro por diseño.
 </p>
 
-<p align="center"><a href="README.md">English</a></p>
+<p align="center">
+  <a href="README.md">English</a> · <b>Español</b>
+</p>
 
 <p align="center">
-  <img src="assets/report-light.png" alt="Informe de Overwatt con un ahorro posible del 35% y un aviso de consumo alto en reposo" width="760">
+  <img src="assets/demo.gif" alt="Overwatt grabando una sesión en la terminal y abriendo después su informe HTML" width="860">
   <br>
-  <sub>Informe generado con <code>overwatt observe --demo</code> (sesión simulada de una RTX 3060 Ti).</sub>
+  <sub>Sesión simulada de una RTX 3060 Ti (<code>--demo</code>): el 35% de la energía mientras se jugaba se fue en frames por encima del objetivo.</sub>
 </p>
 
 ---
@@ -41,6 +43,9 @@ Tu GPU funciona a máxima potencia aunque el juego ya vaya muy por encima de la 
 Cada sesión termina con un resumen en la terminal y un **informe HTML** completo: gráficas interactivas, modo claro y oscuro y los datos en bruto, en un solo archivo que funciona sin internet.
 
 ## Seguro por diseño
+
+> [!IMPORTANT]
+> Overwatt 0.1 **solo lee**. No cambia ningún ajuste de tu PC.
 
 La versión 0.1 es estrictamente de **solo lectura**, y eso se comprueba automáticamente en cada commit:
 
@@ -71,6 +76,10 @@ overwatt-report sessions --open
 ```
 
 **¿No tienes una GPU NVIDIA?** Prueba todo con datos simulados: `overwatt observe --demo`.
+
+## Más información
+
+La documentación completa (comparativa, preguntas frecuentes, hoja de ruta y cómo contribuir) está en el [README en inglés](README.md).
 
 ## Licencia
 
