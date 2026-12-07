@@ -34,7 +34,7 @@ jobs:
           Copy-Item agent/target/release/overwatt.exe, README.md, README.es.md, LICENSE, SAFETY.md $name
           Compress-Archive $name "dist/$name.zip"
           Get-FileHash dist/* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Out-File dist/SHA256SUMS.txt -Encoding ascii
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
