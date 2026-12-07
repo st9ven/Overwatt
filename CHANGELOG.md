@@ -34,7 +34,7 @@ All notable changes to this project are documented here. The format follows
 - Eco mode steps aside if another program, a driver reset or the user changes the power limit.
 - Only one eco session can run at a time (operating-system lock shared by the app and the CLI).
 - The CLI no longer runs a PresentMon found in the current directory; only the one next to `overwatt.exe`.
-- PresentMon is verified against GitHub's published SHA-256 (and a pinned hash) before it is bundled.
+- PresentMon is verified against a pinned SHA-256 (and GitHub's published digest when available) before it is bundled.
 - The app's web view has only the minimal core permissions; files, dialogs, links and hotkeys go through Rust.
 
 ## [0.3.0] - 2026-12-07

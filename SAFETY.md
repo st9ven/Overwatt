@@ -69,7 +69,7 @@ Recovery is careful not to cause problems of its own. *Enforced and unit-tested*
 - **No stray executables.** Overwatt only starts two programs: the PresentMon copy installed next to
   it, and itself as the eco watchdog. The CLI never runs a PresentMon found in the current folder.
 - **Verified third-party binary.** Releases check PresentMon's SHA-256 against the digest GitHub
-  publishes and the value pinned in [`tools/presentmon.sha256`](tools/presentmon.sha256).
+  publishes (when available) and the value pinned in [`tools/presentmon.sha256`](tools/presentmon.sha256).
 - **Minimal UI permissions.** The app's web view can only call Overwatt's own commands; it cannot
   open links, files or dialogs by itself. Content is rendered as text, never as HTML.
 - **Own files only.** Sessions live in the app's data folder (removed by the uninstaller if you
