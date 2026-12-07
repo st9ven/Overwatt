@@ -116,8 +116,9 @@
   const spark = { power: [], need: [], limit: [] };
 
   async function startSession(demo) {
+    let started;
     try {
-      await invoke("start_session", { targetFps: state.target, demo, eco: state.eco });
+      started = await invoke("start_session", { targetFps: state.target, demo, eco: state.eco });
     } catch (e) { toast(errText(e), true); return; }
     state.demo = demo;
     state.startedAt = Date.now();
@@ -134,7 +135,11 @@
     $("eco-bar").classList.remove("off");
     $("btn-eco-off").hidden = !state.eco;
     $("eco-status").textContent = "Eco mode on · full power until the game runs above your target";
-    $("eco-hint").textContent = state.eco ? `Restore full power anytime: ${(state.status && state.status.panic_shortcut) || "Ctrl+Shift+F12"}` : "";
+    const key = (state.status && state.status.panic_shortcut) || "Ctrl+Shift+F12";
+    $("eco-hint").textContent = !state.eco ? ""
+      : started && started.hotkey ? `Restore full power anytime: ${key}`
+      : demo ? "Demo session: nothing on your GPU is changed."
+      : `${key} is in use by another app; use "Restore full power" instead.`;
     spark.limit = [];
     ["l-power", "l-fps", "l-util", "l-temp"].forEach((id) => ($(id).textContent = "–"));
     $("l-app").textContent = "waiting for a game…";
@@ -286,8 +291,10 @@
         `<header><h1>GPU efficiency report</h1><span class="ow-badge">Made with Overwatt · read-only</span></header>` +
         `<div id="r" class="ow-report"></div></main><script>${js.replace(/<\/script/gi, "<\\/script")}<\/script>` +
         `<script>OverwattReport.renderReport(document.getElementById("r"), ${data});<\/script></body></html>`;
-      const path = await invoke("export_report", { id: s.id, html });
-      toast(`Report saved: ${path}`);
+      const d = sessionDate(s.id), pad = (n) => String(n).padStart(2, "0");
+      const fileName = `Overwatt report ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
+      const path = await invoke("export_report", { id: s.id, html, fileName });
+      if (path) toast(`Report saved: ${path}`);
     } catch (e) { toast(errText(e), true); }
   }
 

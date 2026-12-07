@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
@@ -24,14 +25,41 @@ const PANIC_SHORTCUT: &str = "Ctrl+Shift+F12";
 /// Argument that turns this executable into the eco watchdog (see `control.rs`).
 const WATCHDOG_ARG: &str = "--eco-watchdog";
 
-/// Sessions recorded by the app live in Documents\Overwatt\sessions.
+/// Sessions are app data: they live in the app's own local data folder
+/// (`%LOCALAPPDATA%\io.github.st9ven.overwatt\sessions` on Windows), which the
+/// uninstaller removes when the user asks it to delete app data. Reports the user
+/// wants to keep or share are saved wherever they choose, through a Save dialog.
 fn sessions_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let docs = app
-        .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|e| e.to_string())?;
-    Ok(docs.join("Overwatt").join("sessions"))
+    app.path()
+        .app_local_data_dir()
+        .map(|d| d.join("sessions"))
+        .map_err(|e| e.to_string())
+}
+
+/// Versions up to 0.4.0 kept sessions in Documents\Overwatt\sessions. Move them
+/// to the app-data folder, then remove the old folders only if they are empty.
+fn migrate_legacy_sessions(app: &AppHandle) {
+    let Ok(docs) = app.path().document_dir() else {
+        return;
+    };
+    let old_root = docs.join("Overwatt");
+    let old = old_root.join("sessions");
+    let Ok(entries) = fs::read_dir(&old) else {
+        return;
+    };
+    let Ok(new) = sessions_dir(app) else { return };
+    if fs::create_dir_all(&new).is_err() {
+        return;
+    }
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if valid_session_id(&name.to_string_lossy()) && !new.join(&name).exists() {
+            let _ = fs::rename(entry.path(), new.join(&name));
+        }
+    }
+    // `remove_dir` only succeeds on empty folders, so nothing else is ever deleted.
+    let _ = fs::remove_dir(&old);
+    let _ = fs::remove_dir(&old_root);
 }
 
 #[derive(Default)]
@@ -136,7 +164,7 @@ fn start_session(
     target_fps: f64,
     demo: bool,
     eco: bool,
-) -> Result<(), String> {
+) -> Result<SessionStart, String> {
     let mut slot = state.recorder.lock().map_err(|e| e.to_string())?;
     if slot.is_some() {
         return Err("A session is already running.".into());
@@ -153,8 +181,7 @@ fn start_session(
             (true, false) => (Box::new(DemoSource::new()), None),
             (false, false) => (Box::new(NvmlSource::new(0)?), None),
             (false, true) => {
-                // Undo anything an earlier session left behind before changing anything.
-                let _ = control::recover(&control::state_dir());
+                // Takes the eco lock and undoes anything an interrupted session left behind.
                 let ctl = NvmlPowerControl::new(0, control::state_dir())?;
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 let dog = control::spawn_watchdog(&exe, &[WATCHDOG_ARG])?;
@@ -182,19 +209,27 @@ fn start_session(
             return Err(e);
         }
     };
+    let mut hotkey = false;
     if eco {
         let flag = recorder.eco_off_flag();
-        // Best effort: another app may already own the shortcut; the button still works.
-        let _ = app
+        // Another app may already own the shortcut; the UI then points to the button instead.
+        hotkey = app
             .global_shortcut()
             .on_shortcut(PANIC_SHORTCUT, move |_, _, event| {
                 if event.state == ShortcutState::Pressed {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
-            });
+            })
+            .is_ok();
     }
     *slot = Some(recorder);
-    Ok(())
+    Ok(SessionStart { hotkey })
+}
+
+#[derive(Serialize)]
+struct SessionStart {
+    /// The escape hotkey is registered for this session.
+    hotkey: bool,
 }
 
 /// Switch eco mode off at once (restores the original power limit); recording continues.
@@ -329,15 +364,47 @@ fn delete_session(app: AppHandle, id: String) -> Result<(), String> {
     fs::remove_dir_all(dir).map_err(|e| format!("Cannot delete session: {e}"))
 }
 
-/// Save a standalone HTML report (built by the UI) next to the session and open it.
+/// Save a standalone HTML report (built by the UI) where the user chooses, then open it.
+/// Returns `None` if the user cancels the dialog.
 #[tauri::command]
-fn export_report(app: AppHandle, id: String, html: String) -> Result<String, String> {
-    let path = session_path(&app, &id)?.join("report.html");
+async fn export_report(
+    app: AppHandle,
+    id: String,
+    html: String,
+    file_name: String,
+) -> Result<Option<String>, String> {
+    session_path(&app, &id)?; // validates the id
+    // Suggested name from the UI, reduced to characters that are safe in any file name.
+    let clean: String = file_name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(80)
+        .collect();
+    let clean = clean.trim().trim_end_matches(".html").trim().to_string();
+    let suggested = if clean.is_empty() {
+        "Overwatt report".to_string()
+    } else {
+        clean
+    };
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save Overwatt report")
+        .set_file_name(format!("{suggested}.html"))
+        .add_filter("Web page", &["html"]);
+    if let Ok(docs) = app.path().document_dir() {
+        dialog = dialog.set_directory(docs);
+    }
+    // `async` keeps this blocking dialog off the UI thread.
+    let Some(choice) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = choice.into_path().map_err(|e| e.to_string())?;
     fs::write(&path, html).map_err(|e| format!("Cannot save report: {e}"))?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    Ok(Some(path.display().to_string()))
 }
 
 #[tauri::command]
@@ -360,8 +427,10 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
+            migrate_legacy_sessions(app.handle());
             // An earlier eco session may have been cut short (crash, killed process):
             // put the original power limit back before anything else.
             if let Ok(Some(w)) = control::recover(&control::state_dir()) {
