@@ -87,13 +87,21 @@ pub struct PresentMon {
 
 impl PresentMon {
     pub fn spawn(exe: &Path) -> Result<Self, String> {
-        let mut child = Command::new(exe)
-            .args([
-                "--output_stdout",
-                "--stop_existing_session",
-                "--session_name",
-                "Overwatt",
-            ])
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "--output_stdout",
+            "--stop_existing_session",
+            "--session_name",
+            "Overwatt",
+        ]);
+        #[cfg(windows)]
+        {
+            // Run PresentMon without flashing a console window from the desktop app.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

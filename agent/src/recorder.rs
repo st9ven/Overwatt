@@ -1,0 +1,242 @@
+//! Session recording loop, shared by the command line tool and the desktop app.
+//!
+//! A [`Recorder`] samples the GPU on a background thread, writes every sample
+//! to `samples.jsonl` as it goes (so a crash never loses a session) and returns
+//! the summary when stopped. It only ever *reads* the GPU.
+
+use crate::analysis;
+use crate::frames::PresentMon;
+use crate::model::{Sample, Summary};
+use crate::telemetry::GpuSource;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// How a session should be recorded.
+#[derive(Debug, Clone)]
+pub struct RecorderConfig {
+    pub target_fps: f64,
+    /// Time between two samples of a real session.
+    pub interval: Duration,
+    /// Stop automatically after this many (session) seconds; `None` runs until stopped.
+    pub duration_s: Option<f64>,
+    /// PresentMon executable used for frame rate; `None` records without FPS.
+    pub presentmon: Option<PathBuf>,
+    /// Folder in which a `session-<timestamp>` folder is created.
+    pub out_dir: PathBuf,
+    /// For simulated sources: real time between two samples. Each sample then
+    /// counts as one session second, so a demo plays back faster than real time.
+    pub simulated_tick: Option<Duration>,
+}
+
+/// What a caller can see while a session is running.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct LiveState {
+    pub latest: Option<Sample>,
+    pub samples: usize,
+    /// Set when the loop ended by itself (duration reached or an error).
+    pub finished: bool,
+    /// Non-fatal problems, e.g. PresentMon could not be started.
+    pub warnings: Vec<String>,
+}
+
+/// Result of a finished session.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionResult {
+    pub dir: PathBuf,
+    pub summary: Summary,
+    pub samples: Vec<Sample>,
+}
+
+/// A running recording.
+pub struct Recorder {
+    stop: Arc<AtomicBool>,
+    live: Arc<Mutex<LiveState>>,
+    handle: JoinHandle<Result<SessionResult, String>>,
+}
+
+impl Recorder {
+    /// Create the session folder and start sampling on a background thread.
+    pub fn start(
+        mut source: Box<dyn GpuSource + Send>,
+        cfg: RecorderConfig,
+        mut on_sample: impl FnMut(&Sample) + Send + 'static,
+    ) -> Result<Self, String> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let dir = cfg.out_dir.join(format!("session-{stamp}"));
+        fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let mut log = BufWriter::new(
+            File::create(dir.join("samples.jsonl"))
+                .map_err(|e| format!("cannot write session: {e}"))?,
+        );
+
+        let live = Arc::new(Mutex::new(LiveState::default()));
+        let mut presentmon = match &cfg.presentmon {
+            Some(path) => match PresentMon::spawn(path) {
+                Ok(pm) => Some(pm),
+                Err(e) => {
+                    push_warning(
+                        &live,
+                        format!("{e}. Recording without FPS (administrator rights are needed)."),
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stop_t, live_t) = (stop.clone(), live.clone());
+        let handle = thread::spawn(move || {
+            let info = source.info();
+            let start = Instant::now();
+            let mut samples = Vec::new();
+            let mut tick: u32 = 0;
+            let outcome: Result<(), String> = loop {
+                if stop_t.load(Ordering::SeqCst) {
+                    break Ok(());
+                }
+                let t = match cfg.simulated_tick {
+                    Some(_) => f64::from(tick),
+                    None => start.elapsed().as_secs_f64(),
+                };
+                if cfg.duration_s.is_some_and(|d| t >= d) {
+                    break Ok(());
+                }
+                let mut s = source.sample(t);
+                if let Some((app, fps)) = presentmon.as_mut().and_then(PresentMon::current) {
+                    s.fps = Some(fps);
+                    s.app = Some(app);
+                }
+                s.est_cap_w = analysis::sample_cap(&info, &s, cfg.target_fps);
+                if let Err(e) = serde_json::to_writer(&mut log, &s)
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| writeln!(log).map_err(|e| e.to_string()))
+                {
+                    break Err(format!("cannot write session: {e}"));
+                }
+                on_sample(&s);
+                if let Ok(mut l) = live_t.lock() {
+                    l.latest = Some(s.clone());
+                    l.samples += 1;
+                }
+                samples.push(s);
+                tick += 1;
+                match cfg.simulated_tick {
+                    Some(d) => thread::sleep(d),
+                    None => {
+                        let next = start + cfg.interval * tick;
+                        // Sleep in short steps so a stop request is honoured quickly.
+                        while !stop_t.load(Ordering::SeqCst) && Instant::now() < next {
+                            thread::sleep(
+                                next.saturating_duration_since(Instant::now())
+                                    .min(Duration::from_millis(50)),
+                            );
+                        }
+                    }
+                }
+            };
+            drop(presentmon);
+            if let Ok(mut l) = live_t.lock() {
+                l.finished = true;
+            }
+            outcome?;
+            log.flush().map_err(|e| e.to_string())?;
+            let summary = analysis::summarize(info, &samples, cfg.target_fps);
+            let json = serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
+            fs::write(dir.join("summary.json"), json).map_err(|e| e.to_string())?;
+            Ok(SessionResult {
+                dir,
+                summary,
+                samples,
+            })
+        });
+        Ok(Self { stop, live, handle })
+    }
+
+    /// Flag that stops the loop; safe to set from a Ctrl+C handler.
+    pub fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
+    /// Snapshot of the running session.
+    pub fn live(&self) -> LiveState {
+        self.live.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// Wait until the session ends by itself or through [`Recorder::stop_flag`].
+    pub fn wait(self) -> Result<SessionResult, String> {
+        self.handle
+            .join()
+            .map_err(|_| "recording thread crashed".to_string())?
+    }
+
+    /// Stop the session and return its result.
+    pub fn stop(self) -> Result<SessionResult, String> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.wait()
+    }
+}
+
+fn push_warning(live: &Arc<Mutex<LiveState>>, w: String) {
+    if let Ok(mut l) = live.lock() {
+        l.warnings.push(w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telemetry::DemoSource;
+
+    fn cfg(dir: &std::path::Path, duration: Option<f64>) -> RecorderConfig {
+        RecorderConfig {
+            target_fps: 60.0,
+            interval: Duration::from_millis(500),
+            duration_s: duration,
+            presentmon: None,
+            out_dir: dir.to_path_buf(),
+            simulated_tick: Some(Duration::from_millis(1)),
+        }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("overwatt-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn demo_session_runs_to_duration_and_writes_files() {
+        let dir = tmp("full");
+        let rec =
+            Recorder::start(Box::new(DemoSource::new()), cfg(&dir, Some(120.0)), |_| {}).unwrap();
+        let res = rec.wait().unwrap();
+        assert_eq!(res.samples.len(), 120);
+        assert!(res.dir.join("summary.json").exists());
+        let lines = fs::read_to_string(res.dir.join("samples.jsonl"))
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(lines, 120);
+        assert!(res.summary.est_savings_pct.unwrap() > 20.0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stop_ends_an_open_session() {
+        let dir = tmp("stop");
+        let rec = Recorder::start(Box::new(DemoSource::new()), cfg(&dir, None), |_| {}).unwrap();
+        thread::sleep(Duration::from_millis(30));
+        assert!(rec.live().samples > 0);
+        let res = rec.stop().unwrap();
+        assert!(!res.samples.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+}

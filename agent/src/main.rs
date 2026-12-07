@@ -3,26 +3,21 @@
 //! Version 0.1 is observe-only: it reads sensors and writes a report. It never
 //! changes any GPU, driver or system setting.
 
-mod analysis;
-mod frames;
-mod model;
-mod telemetry;
-
 use clap::{Parser, Subcommand};
-use model::{Sample, Severity, Summary};
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use overwatt_core::model::{Sample, Severity, Summary};
+use overwatt_core::recorder::{Recorder, RecorderConfig};
+use overwatt_core::telemetry::{DemoSource, GpuSource, NvmlSource};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use telemetry::{DemoSource, GpuSource, NvmlSource};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "overwatt", version, about = "Read-only GPU efficiency analyser", long_about = None)]
 struct Cli {
+    /// Without a command (for example when double-clicked), Overwatt starts in guided mode.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -64,13 +59,73 @@ enum Command {
 }
 
 fn main() {
-    if let Err(e) = run(Cli::parse()) {
+    let Some(command) = Cli::parse().command else {
+        guided();
+        return;
+    };
+    if let Err(e) = run(command) {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
 }
 
-fn open_source(demo: bool, gpu: u32) -> Result<Box<dyn GpuSource>, String> {
+/// Print a prompt and read one line from the console.
+fn ask(prompt: &str) -> String {
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+    line.trim().to_owned()
+}
+
+/// Parse the answer to the target-FPS question; empty or invalid input means 60.
+fn parse_target_fps(answer: &str) -> f64 {
+    answer
+        .parse::<f64>()
+        .ok()
+        .filter(|f| f.is_finite() && (10.0..=1000.0).contains(f))
+        .unwrap_or(60.0)
+}
+
+/// Guided mode for people who double-click `overwatt.exe` instead of using a terminal.
+/// The window stays open at the end so the summary can be read.
+fn guided() {
+    println!("Overwatt {} | guided mode", env!("CARGO_PKG_VERSION"));
+    println!("Read-only: nothing on your PC will be changed.");
+    println!("(From a terminal, run `overwatt --help` for every option.)\n");
+
+    let result = (|| -> Result<(), String> {
+        let info = NvmlSource::new(0)
+            .map_err(|e| {
+                format!("{e}\nNo NVIDIA GPU? Try the simulated session: overwatt observe --demo")
+            })?
+            .info();
+        println!(
+            "GPU found: {} (power limit {:.0} W, allowed {:.0}-{:.0} W)\n",
+            info.name, info.enforced_power_limit_w, info.min_power_limit_w, info.max_power_limit_w
+        );
+        let target_fps = parse_target_fps(&ask(
+            "Target FPS, usually your monitor's refresh rate [60]: ",
+        ));
+        println!("\nStart your game and play as usual.");
+        println!("When you are done, come back to this window and press Ctrl+C.\n");
+        observe(ObserveOpts {
+            gpu: 0,
+            target_fps,
+            interval_ms: 500,
+            duration: 0,
+            presentmon: None,
+            out: PathBuf::from("sessions"),
+            demo: false,
+        })
+    })();
+    if let Err(e) = result {
+        eprintln!("\nerror: {e}");
+    }
+    ask("\nPress Enter to close this window...");
+}
+
+fn open_source(demo: bool, gpu: u32) -> Result<Box<dyn GpuSource + Send>, String> {
     Ok(if demo {
         Box::new(DemoSource::new())
     } else {
@@ -78,8 +133,8 @@ fn open_source(demo: bool, gpu: u32) -> Result<Box<dyn GpuSource>, String> {
     })
 }
 
-fn run(cli: Cli) -> Result<(), String> {
-    match cli.command {
+fn run(command: Command) -> Result<(), String> {
+    match command {
         Command::Info { gpu, demo, json } => {
             let info = open_source(demo, gpu)?.info();
             if json {
@@ -132,126 +187,60 @@ struct ObserveOpts {
 }
 
 fn find_presentmon() -> Option<PathBuf> {
-    let mut dirs = vec![PathBuf::from(".")];
-    if let Some(dir) = std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
-        dirs.push(dir);
-    }
-    dirs.into_iter()
-        .filter_map(|d| fs::read_dir(d).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.to_lowercase().starts_with("presentmon") && n.to_lowercase().ends_with(".exe")
-            })
-        })
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let dirs = [Some(PathBuf::from(".")), exe_dir];
+    overwatt_core::find_presentmon(dirs.iter().flatten().map(PathBuf::as_path))
 }
 
 fn observe(o: ObserveOpts) -> Result<(), String> {
-    let mut source = open_source(o.demo, o.gpu)?;
+    let source = open_source(o.demo, o.gpu)?;
     let info = source.info();
-
-    let mut presentmon = if o.demo {
+    let presentmon = if o.demo {
         None
     } else {
-        match o.presentmon.clone().or_else(find_presentmon) {
-            Some(path) => match frames::PresentMon::spawn(&path) {
-                Ok(pm) => Some(pm),
-                Err(e) => {
-                    eprintln!(
-                        "warning: {e}\n         continuing without FPS data (run as administrator?)"
-                    );
-                    None
-                }
-            },
-            None => {
-                eprintln!(
-                    "note: PresentMon not found, FPS will not be measured. See README > Setup."
-                );
-                None
-            }
+        let found = o.presentmon.clone().or_else(find_presentmon);
+        if found.is_none() {
+            eprintln!("note: PresentMon not found, FPS will not be measured. See README.");
         }
+        found
+    };
+    let cfg = RecorderConfig {
+        target_fps: o.target_fps,
+        interval: Duration::from_millis(o.interval_ms),
+        // The demo replays a two-minute session quickly; real sessions run in real time.
+        duration_s: match (o.demo, o.duration) {
+            (true, 0) => Some(120.0),
+            (_, 0) => None,
+            (_, d) => Some(d as f64),
+        },
+        presentmon,
+        out_dir: o.out.clone(),
+        simulated_tick: o.demo.then(|| Duration::from_millis(15)),
     };
 
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let dir = o.out.join(format!("session-{stamp}"));
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let mut log =
-        BufWriter::new(File::create(dir.join("samples.jsonl")).map_err(|e| e.to_string())?);
-
-    let stop = Arc::new(AtomicBool::new(false));
-    {
-        let stop = stop.clone();
-        ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst))
-            .map_err(|e| e.to_string())?;
-    }
-
-    // The demo replays a two-minute session quickly; real sessions run in real time.
-    let duration = if o.demo && o.duration == 0 {
-        120
-    } else {
-        o.duration
-    };
-    let interval = Duration::from_millis(o.interval_ms);
     println!(
         "Overwatt {} | {} | target {:.0} FPS | observe-only, nothing is changed",
         env!("CARGO_PKG_VERSION"),
         info.name,
         o.target_fps
     );
-    println!("Recording to {} (Ctrl+C to stop)\n", dir.display());
+    println!("Recording to {} (Ctrl+C to stop)\n", o.out.display());
 
-    let start = Instant::now();
-    let mut samples: Vec<Sample> = Vec::new();
-    let mut tick: u64 = 0;
-    while !stop.load(Ordering::SeqCst) {
-        let t = if o.demo {
-            tick as f64
-        } else {
-            start.elapsed().as_secs_f64()
-        };
-        if duration > 0 && t >= duration as f64 {
-            break;
-        }
-        let mut s = source.sample(t);
-        if let Some((app, fps)) = presentmon.as_mut().and_then(|pm| pm.current()) {
-            s.fps = Some(fps);
-            s.app = Some(app);
-        }
-        s.est_cap_w = analysis::sample_cap(&info, &s, o.target_fps);
-        serde_json::to_writer(&mut log, &s).map_err(|e| e.to_string())?;
-        writeln!(log).map_err(|e| e.to_string())?;
-        print_live(&s);
-        samples.push(s);
-        tick += 1;
-        if o.demo {
-            std::thread::sleep(Duration::from_millis(15));
-        } else {
-            let next = start + interval * tick as u32;
-            std::thread::sleep(next.saturating_duration_since(Instant::now()));
-        }
+    let recorder = Recorder::start(source, cfg, print_live)?;
+    for w in recorder.live().warnings {
+        eprintln!("warning: {w}");
     }
-    drop(presentmon);
-    log.flush().map_err(|e| e.to_string())?;
+    let stop = recorder.stop_flag();
+    ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst)).map_err(|e| e.to_string())?;
+    let result = recorder.wait()?;
     println!();
-
-    let summary = analysis::summarize(info, &samples, o.target_fps);
-    fs::write(
-        dir.join("summary.json"),
-        serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    print_summary(&summary);
-    println!("\nSession saved in {}", dir.display());
+    print_summary(&result.summary);
+    println!("\nSession saved in {}", result.dir.display());
     println!(
-        "Build the visual report with:  python -m overwatt_report \"{}\"",
-        dir.display()
+        "Build the visual report with:  overwatt-report \"{}\"",
+        result.dir.display()
     );
     Ok(())
 }
@@ -303,5 +292,19 @@ fn print_summary(s: &Summary) {
             };
             println!("  [{tag}] {}", x.message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_target_fps;
+
+    #[test]
+    fn target_fps_answers() {
+        assert_eq!(parse_target_fps(""), 60.0);
+        assert_eq!(parse_target_fps("144"), 144.0);
+        assert_eq!(parse_target_fps("abc"), 60.0);
+        assert_eq!(parse_target_fps("0"), 60.0);
+        assert_eq!(parse_target_fps("NaN"), 60.0);
     }
 }
