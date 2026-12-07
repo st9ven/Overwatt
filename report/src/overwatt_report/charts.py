@@ -58,6 +58,23 @@ def nice_ticks(lo: float, hi: float, count: int = 5) -> list[float]:
     return ticks
 
 
+def spread_labels(labels: list[list], gap: float, lo: float, hi: float) -> None:
+    """Move labels (``[y, ...]``) apart in place so neighbours are at least ``gap`` apart."""
+    labels.sort(key=lambda lb: lb[0])
+    for i in range(1, len(labels)):
+        labels[i][0] = max(labels[i][0], labels[i - 1][0] + gap)
+    if labels and labels[-1][0] > hi:
+        over = labels[-1][0] - hi
+        for lb in labels:
+            lb[0] -= over
+    for i in range(len(labels) - 2, -1, -1):
+        labels[i][0] = min(labels[i][0], labels[i + 1][0] - gap)
+    if labels and labels[0][0] < lo:
+        shift = lo - labels[0][0]
+        for lb in labels:
+            lb[0] += shift
+
+
 def _fmt(v: float) -> str:
     return f"{v:.0f}" if abs(v) >= 10 or v == int(v) else f"{v:.1f}"
 
@@ -113,23 +130,22 @@ def render(chart: Chart, chart_id: str) -> str:
                 f'text-anchor="middle">{_fmt(tv)} s</text>'
             )
 
+    labels: list[list] = []  # [y, css class, text]; spread apart before drawing
     if chart.ref:
         y = sy(chart.ref.value)
         out.append(f'<line class="ref" x1="{PAD_L}" x2="{PAD_L + plot_w}" y1="{y:.1f}" y2="{y:.1f}"/>')
-        out.append(
-            f'<text class="ref-label" x="{PAD_L + plot_w + 6}" y="{y + 4:.1f}">'
-            f"{escape(chart.ref.label)}</text>"
-        )
+        labels.append([y + 4, "ref-label", chart.ref.label])
 
     for s in chart.series:
         dash = ' stroke-dasharray="6 4"' if s.dashed else ""
         out.append(f'<path class="line" d="{_path(s.points, sx, sy)}" style="stroke:{s.color}"{dash}/>')
         last = next(((t, v) for t, v in reversed(s.points) if v is not None), None)
         if last and len(chart.series) > 1:  # direct label at the end of the line
-            out.append(
-                f'<text class="direct" x="{sx(last[0]) + 6:.1f}" y="{sy(last[1]) + 4:.1f}">'
-                f"{escape(s.name)}</text>"
-            )
+            labels.append([sy(last[1]) + 4, "direct", s.name])
+
+    spread_labels(labels, gap=14, lo=PAD_T + 4, hi=PAD_T + plot_h + 4)
+    for y, css, text in labels:
+        out.append(f'<text class="{css}" x="{PAD_L + plot_w + 6}" y="{y:.1f}">{escape(text)}</text>')
 
     out.append(f'<line class="crosshair" x1="0" x2="0" y1="{PAD_T}" y2="{PAD_T + plot_h}"/>')
     out.append(f'<rect class="hit" x="{PAD_L}" y="{PAD_T}" width="{plot_w}" height="{plot_h}"/>')

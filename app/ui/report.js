@@ -38,6 +38,19 @@
     return Array.from({ length: n + 1 }, (_, i) => +(start + i * step).toFixed(10));
   }
 
+  /* Push labels apart vertically so each pair is at least `gap` px away, within [lo, hi]. */
+  function spreadLabels(labels, gap, lo, hi) {
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + gap);
+    const over = labels.length ? labels[labels.length - 1].y - hi : 0;
+    if (over > 0) for (const lb of labels) lb.y -= over;
+    for (let i = labels.length - 2; i >= 0; i--) labels[i].y = Math.min(labels[i].y, labels[i + 1].y - gap);
+    if (labels.length && labels[0].y < lo) {
+      const shift = lo - labels[0].y;
+      for (const lb of labels) lb.y += shift;
+    }
+  }
+
   /* Line chart with one y-axis, recessive grid, end labels and a hover crosshair. */
   function lineChart({ title, unit, series, ref, yMin = 0, yMax = null }) {
     const W = 760, H = 230, L = 44, R = 104, T = 14, B = 30;
@@ -79,11 +92,12 @@
       tx.textContent = `${fmt(tv)} s`;
       root.append(tx);
     }
+    // Right-hand labels (reference line + series ends) are collected first and
+    // spread apart afterwards so they never overlap.
+    const labels = [];
     if (ref) {
       root.append(svg("line", { class: "ow-ref", x1: L, x2: L + pw, y1: sy(ref.value), y2: sy(ref.value) }));
-      const tx = svg("text", { class: "ow-ref-label", x: L + pw + 6, y: sy(ref.value) + 4 });
-      tx.textContent = ref.label;
-      root.append(tx);
+      labels.push({ text: ref.label, y: sy(ref.value) + 4, cls: "ow-ref-label" });
     }
     for (const s of series) {
       let d = "", pen = false;
@@ -96,11 +110,13 @@
       if (s.dashed) path.setAttribute("stroke-dasharray", "6 4");
       root.append(path);
       const last = [...s.points].reverse().find((p) => p[1] != null);
-      if (last && series.length > 1) {
-        const tx = svg("text", { class: "ow-direct", x: sx(last[0]) + 6, y: sy(last[1]) + 4 });
-        tx.textContent = s.name;
-        root.append(tx);
-      }
+      if (last && series.length > 1) labels.push({ text: s.name, y: sy(last[1]) + 4, cls: "ow-direct" });
+    }
+    spreadLabels(labels, 14, T + 4, T + ph + 4);
+    for (const lb of labels) {
+      const tx = svg("text", { class: lb.cls, x: L + pw + 6, y: lb.y });
+      tx.textContent = lb.text;
+      root.append(tx);
     }
     const cross = svg("line", { class: "ow-cross", x1: 0, x2: 0, y1: T, y2: T + ph });
     const hit = svg("rect", { class: "ow-hit", x: L, y: T, width: pw, height: ph });

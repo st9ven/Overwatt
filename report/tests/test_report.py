@@ -6,6 +6,7 @@ output format changes, these tests fail.
 
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from overwatt_report import SessionError, load, render_html
-from overwatt_report.charts import Chart, Series, _path, nice_ticks, render
+from overwatt_report.charts import Chart, Series, _path, nice_ticks, render, spread_labels
 from overwatt_report.cli import main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "demo-session"
@@ -98,3 +99,11 @@ def test_cli_picks_latest_session(session_dir: Path, capsys):
 def test_cli_reports_missing_session(tmp_path: Path, capsys):
     assert main([str(tmp_path)]) == 2
     assert "no session" in capsys.readouterr().err
+
+
+def test_overlapping_labels_are_spread_apart():
+    labels = [[100.0, "a", "Needed"], [101.0, "b", "Driver min"], [180.0, "c", "Measured"]]
+    spread_labels(labels, gap=14, lo=10, hi=200)
+    ys = sorted(lb[0] for lb in labels)
+    assert all(b - a >= 14 for a, b in itertools.pairwise(ys))
+    assert ys[0] >= 10 and ys[-1] <= 200
