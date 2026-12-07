@@ -8,7 +8,8 @@ See README.md for the product, CONTRIBUTING.md and docs/architecture.md for the 
 
 - Do not add `Co-Authored-By: Claude` or any co-author line to commits.
 - Do not add `Claude-Session:` lines or links to sessions or conversations.
-- Do not add footers like "Generated with Claude Code" to commits, pull requests or issues.
+- Do not add footers like "Generated with Claude Code" to commits, pull requests or issues, and do not
+  add "Built with Claude" or similar attribution to the README or docs.
 - I am the author of every commit: use my configured git name and email.
 - Use Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, `ci:`.
 

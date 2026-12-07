@@ -52,6 +52,15 @@ Una auditoría automática revisa el código en cada commit y falla si aparece c
 
 La documentación técnica completa (arquitectura, CLI, modelo de ahorro, cómo compilar y cómo contribuir) está en el [README en inglés](README.md).
 
-## Licencia
+## Licencia y créditos
 
-MIT. Hecho con [Claude Code](https://claude.com/claude-code). PresentMon es © Intel Corporation, con licencia MIT; su licencia se incluye en cada release.
+Overwatt usa la [licencia MIT](LICENSE). Copyright (c) 2026 st9ven y los colaboradores de Overwatt.
+
+Las releases incluyen [PresentMon](https://github.com/GameTechDev/PresentMon) de Intel, bajo su licencia MIT, que se distribuye junto a él. Los componentes de terceros y sus licencias están en [ATTRIBUTION.md](ATTRIBUTION.md).
+
+<p align="center">
+  <br>
+  <img src="assets/app-icon.svg" alt="" width="36">
+  <br>
+  <sub>Hecho por <a href="https://github.com/st9ven">st9ven</a> y colaboradores.</sub>
+</p>

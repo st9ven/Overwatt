@@ -245,6 +245,17 @@ Real-world data is the most valuable contribution: record a session and open a [
   </picture>
 </a>
 
-## License
+## License and credits
 
-MIT. Built with [Claude Code](https://claude.com/claude-code). PresentMon is © Intel Corporation, MIT licensed, and its license ships with every release.
+Overwatt is licensed under the [MIT License](LICENSE). Copyright (c) 2026 st9ven and the Overwatt contributors.
+
+Releases bundle [PresentMon](https://github.com/GameTechDev/PresentMon) by Intel, used under its MIT license, which ships alongside it. Third-party components and their licenses are listed in [ATTRIBUTION.md](ATTRIBUTION.md).
+
+The demo GIF and screenshots show simulated data from Overwatt's built-in demo mode.
+
+<p align="center">
+  <br>
+  <img src="assets/app-icon.svg" alt="" width="36">
+  <br>
+  <sub>Made by <a href="https://github.com/st9ven">st9ven</a> and contributors.</sub>
+</p>

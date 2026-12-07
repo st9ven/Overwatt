@@ -61,7 +61,7 @@ jobs:
 
           $cli = "overwatt-cli-$env:TAG-windows-x64"
           New-Item -ItemType Directory $cli | Out-Null
-          Copy-Item target/release/overwatt.exe, README.md, LICENSE, SAFETY.md $cli
+          Copy-Item target/release/overwatt.exe, README.md, LICENSE, SAFETY.md, ATTRIBUTION.md $cli
           Copy-Item app/resources/PresentMon.exe, app/resources/PresentMon-LICENSE.txt $cli
           Compress-Archive $cli "dist/$cli.zip"
 
