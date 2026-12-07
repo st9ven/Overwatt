@@ -17,7 +17,7 @@
       <button class="tab active" data-nav="home">Session</button>
       <button class="tab" data-nav="history">History</button>
     </nav>
-    <span class="badge" title="Overwatt never changes any GPU, driver or system setting.">Read-only</span>
+    <span class="badge" id="mode-badge" title="Measuring only: no GPU, driver or system setting is changed.">Read-only</span>
   </header>
 
   <main>
@@ -50,6 +50,14 @@
           <h2>How smooth is smooth enough?</h2>
           <p class="muted">Pick the frame rate you want, usually your monitor's refresh rate. Overwatt works out how much power anything above it costs you.</p>
           <div class="chips" id="fps-chips" role="radiogroup" aria-label="Target frame rate"></div>
+          <label class="eco-toggle" for="eco-switch">
+            <input type="checkbox" id="eco-switch" role="switch">
+            <span class="switch" aria-hidden="true"></span>
+            <span class="eco-text">
+              <b>Eco mode</b> <span class="beta">beta</span><br>
+              <span class="muted">Lowers the power limit while the game runs above your target, and restores it when you stop.</span>
+            </span>
+          </label>
           <button class="primary" id="btn-start">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             Start session
@@ -68,10 +76,18 @@
           <h2 id="live-timer">00:00</h2>
           <p class="muted" id="live-sub">Play as usual. Overwatt is only reading sensors.</p>
         </div>
+        <div class="live-actions">
+        <button class="ghost" id="btn-eco-off" hidden>Restore full power</button>
         <button class="primary stop" id="btn-stop">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
           Stop &amp; analyse
         </button>
+        </div>
+      </div>
+      <div class="eco-bar" id="eco-bar" hidden>
+        <span class="eco-dot"></span>
+        <span id="eco-status">Eco mode on</span>
+        <span class="muted" id="eco-hint"></span>
       </div>
       <div class="live-tiles">
         <div class="card live-tile"><div class="k">Power</div><div class="v"><span id="l-power">–</span><small>W</small></div></div>
@@ -85,6 +101,7 @@
           <path id="spark-area" class="spark-area"/>
           <path id="spark-line" class="spark-line"/>
           <path id="spark-need" class="spark-need"/>
+          <path id="spark-limit" class="spark-limit"/>
         </svg>
       </div>
       <div id="live-warnings"></div>
@@ -118,8 +135,26 @@
     </section>
   </main>
 
+  <div class="modal" id="eco-modal" hidden role="dialog" aria-modal="true" aria-labelledby="eco-title">
+    <div class="modal-card">
+      <h2 id="eco-title">Turn on eco mode?</h2>
+      <p class="muted">For this session only, Overwatt will lower your GPU's power limit while the game runs well above your target frame rate.</p>
+      <ul class="rules">
+        <li><b>Lower only.</b> Never above the limit you have now, never below the driver minimum.</li>
+        <li><b>Performance first.</b> If FPS drops below your target, full power comes back instantly.</li>
+        <li><b>Nothing permanent.</b> The original limit is restored when you stop, close Overwatt, or if it crashes. A restart also resets it.</li>
+        <li><b>Escape hatch.</b> <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd> restores full power from inside any game.</li>
+        <li>Never touches voltage, clocks, fans, drivers or the BIOS.</li>
+      </ul>
+      <div class="modal-actions">
+        <button class="ghost" id="eco-cancel">Cancel</button>
+        <button class="primary small" id="eco-confirm">Turn on eco mode</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
-  <footer class="foot"><span id="version"></span> · Read-only: Overwatt never changes your GPU, drivers or system.</footer>
+  <footer class="foot"><span id="version"></span> · Measuring never changes anything. Eco mode changes only the power limit, and only while it is on.</footer>
 
   <script src="report.js"></script>
   <script src="app.js"></script>

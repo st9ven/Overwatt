@@ -150,6 +150,7 @@
 
   /* A specific title per finding code; the severity label is the fallback. */
   const TITLES = {
+    "eco-applied": "Eco mode",
     "power-headroom": "Power headroom",
     "uncapped-fps": "Uncapped frame rate",
     "high-idle-power": "High idle power",
@@ -185,7 +186,17 @@
     // Hero
     const pct = s.est_savings_pct, watts = s.est_savings_w;
     const hero = el("section", { class: "ow-hero" });
-    if (pct == null) {
+    const ecoRows = samples.filter((x) => x.power_limit_w != null && x.power_w != null);
+    const avg = (rows, k) => rows.reduce((t, x) => t + x[k], 0) / rows.length;
+    if (s.eco && ecoRows.length) {
+      // Eco sessions show what was measured with eco on; no guessed counterfactual.
+      const fpsRows = ecoRows.filter((x) => x.fps != null);
+      hero.append(el("div", { class: "ow-big", text: `${fmt(avg(ecoRows, "power_w"))} W` }),
+        el("p", {}, el("b", { text: "Average draw while eco mode was limiting power, " }),
+          fpsRows.length ? `at ${fmt(avg(fpsRows, "fps"))} FPS against a ${fmt(target)} FPS target. ` : "",
+          `The limit averaged ${fmt(avg(ecoRows, "power_limit_w"))} W instead of ${fmt(s.eco.ceiling_w)} W. `,
+          el("b", { text: "The original limit is back now." })));
+    } else if (pct == null) {
       hero.append(el("div", { class: "ow-big muted", text: "–" }),
         el("p", {}, el("b", { text: "No frame-rate data in this session. " }),
           "Savings are estimated from FPS, which needs administrator rights and a running game."));
@@ -233,7 +244,9 @@
         series: [
           { name: "Measured", points: series(samples, "power_w"), color: "var(--ow-s1)" },
           { name: "Needed", points: series(samples, "est_cap_w"), color: "var(--ow-s2)", dashed: true },
-        ],
+        ].concat(samples.some((x) => x.power_limit_w != null)
+          ? [{ name: "Eco limit", points: series(samples, "power_limit_w"), color: "var(--ow-good)", dashed: true }]
+          : []),
         ref: minLimit ? { value: minLimit, label: "Driver min" } : null,
       }),
       el("p", { class: "ow-note", text: "The gap between the two lines is power spent on frames above your target." }),

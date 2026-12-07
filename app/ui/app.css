@@ -122,3 +122,30 @@ main { flex: 1; overflow-y: auto; padding: 26px 28px 20px; }
 .foot { text-align: center; color: var(--text-2); font-size: 11px; padding: 8px; border-top: 1px solid var(--border); }
 
 @media (max-width: 900px) { .home-grid { grid-template-columns: 1fr; } .live-tiles { grid-template-columns: repeat(2, 1fr); } }
+
+/* Eco mode */
+.eco-toggle { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: start; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; cursor: pointer; }
+.eco-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.switch { width: 40px; height: 22px; border-radius: 999px; background: #2a332d; position: relative; transition: background 0.2s; margin-top: 2px; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #c9d2cc; transition: transform 0.2s; }
+.eco-toggle input:checked + .switch { background: var(--green); }
+.eco-toggle input:checked + .switch::after { transform: translateX(18px); background: #fff; }
+.eco-toggle input:focus-visible + .switch { outline: 2px solid var(--green-2); outline-offset: 2px; }
+.eco-text { font-size: 13px; }
+.eco-text .muted { font-size: 12px; }
+.beta { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--amber); border: 1px solid rgba(251, 179, 21, 0.4); border-radius: 999px; padding: 1px 6px; margin-left: 4px; }
+.live-actions { display: flex; gap: 10px; align-items: center; }
+.eco-bar { display: flex; gap: 10px; align-items: center; background: rgba(34, 197, 94, 0.08); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 13px; }
+.eco-bar.off { background: var(--surface); border-color: var(--border); }
+.eco-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+.eco-bar.off .eco-dot { background: var(--text-2); }
+.spark-limit { fill: none; stroke: #22c55e; stroke-width: 1.5; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+.modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; z-index: 10; animation: fade 0.15s ease; }
+.modal-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+.rules { padding-left: 18px; margin: 14px 0 18px; display: grid; gap: 8px; font-size: 13px; color: var(--text-2); }
+.rules b { color: var(--text); }
+kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--text); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.badge.eco { color: #04160a; background: var(--green); border-color: var(--green); font-weight: 600; }
+.live-actions { flex: none; }
+.live-actions button { white-space: nowrap; }

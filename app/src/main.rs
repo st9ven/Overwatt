@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use overwatt_core::control::{self, NvmlPowerControl, PowerControl, Watchdog};
 use overwatt_core::model::{GpuInfo, Sample, Summary};
 use overwatt_core::recorder::{LiveState, Recorder, RecorderConfig, SessionResult};
 use overwatt_core::telemetry::{DemoSource, GpuSource, NvmlSource};
@@ -14,8 +15,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+
+/// Global hotkey that switches eco mode off from anywhere, even inside a game.
+const PANIC_SHORTCUT: &str = "Ctrl+Shift+F12";
+/// Argument that turns this executable into the eco watchdog (see `control.rs`).
+const WATCHDOG_ARG: &str = "--eco-watchdog";
 
 /// Sessions recorded by the app live in Documents\Overwatt\sessions.
 fn sessions_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -32,6 +39,10 @@ struct AppState {
     /// Kept open for quick idle readings on the home screen.
     probe: Mutex<Option<NvmlSource>>,
     recorder: Mutex<Option<Recorder>>,
+    /// Guards a real eco session; restores the power limit if this process dies.
+    watchdog: Mutex<Option<Watchdog>>,
+    /// Power limit restored at start-up from an earlier session that did not end cleanly.
+    recovered_w: Mutex<Option<f64>>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +52,9 @@ struct Status {
     presentmon: bool,
     version: &'static str,
     sessions_dir: String,
+    panic_shortcut: &'static str,
+    /// Set when start-up undid a power limit left by an earlier session.
+    recovered_w: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -104,6 +118,8 @@ fn status(app: AppHandle, state: State<AppState>) -> Status {
         sessions_dir: sessions_dir(&app)
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
+        panic_shortcut: PANIC_SHORTCUT,
+        recovered_w: state.recovered_w.lock().ok().and_then(|mut r| r.take()),
     }
 }
 
@@ -119,6 +135,7 @@ fn start_session(
     state: State<AppState>,
     target_fps: f64,
     demo: bool,
+    eco: bool,
 ) -> Result<(), String> {
     let mut slot = state.recorder.lock().map_err(|e| e.to_string())?;
     if slot.is_some() {
@@ -127,11 +144,24 @@ fn start_session(
     if !(10.0..=1000.0).contains(&target_fps) {
         return Err("Target FPS must be between 10 and 1000.".into());
     }
-    let source: Box<dyn GpuSource + Send> = if demo {
-        Box::new(DemoSource::new())
-    } else {
-        Box::new(NvmlSource::new(0)?)
-    };
+    let (source, power): (Box<dyn GpuSource + Send>, Option<Box<dyn PowerControl>>) =
+        match (demo, eco) {
+            (true, true) => {
+                let (src, ctl) = DemoSource::with_eco();
+                (Box::new(src), Some(Box::new(ctl)))
+            }
+            (true, false) => (Box::new(DemoSource::new()), None),
+            (false, false) => (Box::new(NvmlSource::new(0)?), None),
+            (false, true) => {
+                // Undo anything an earlier session left behind before changing anything.
+                let _ = control::recover(&control::state_dir());
+                let ctl = NvmlPowerControl::new(0, control::state_dir())?;
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let dog = control::spawn_watchdog(&exe, &[WATCHDOG_ARG])?;
+                *state.watchdog.lock().map_err(|e| e.to_string())? = Some(dog);
+                (Box::new(NvmlSource::new(0)?), Some(Box::new(ctl)))
+            }
+        };
     let cfg = RecorderConfig {
         target_fps,
         interval: Duration::from_millis(500),
@@ -145,8 +175,44 @@ fn start_session(
         out_dir: sessions_dir(&app)?,
         simulated_tick: demo.then(|| Duration::from_millis(100)),
     };
-    *slot = Some(Recorder::start(source, cfg, |_| {})?);
+    let recorder = match Recorder::start(source, cfg, power, |_| {}) {
+        Ok(r) => r,
+        Err(e) => {
+            finish_watchdog(&state);
+            return Err(e);
+        }
+    };
+    if eco {
+        let flag = recorder.eco_off_flag();
+        // Best effort: another app may already own the shortcut; the button still works.
+        let _ = app
+            .global_shortcut()
+            .on_shortcut(PANIC_SHORTCUT, move |_, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+    }
+    *slot = Some(recorder);
     Ok(())
+}
+
+/// Switch eco mode off at once (restores the original power limit); recording continues.
+#[tauri::command]
+fn disable_eco(state: State<AppState>) -> Result<(), String> {
+    match state.recorder.lock().map_err(|e| e.to_string())?.as_ref() {
+        Some(r) => {
+            r.disable_eco();
+            Ok(())
+        }
+        None => Err("No session is running.".into()),
+    }
+}
+
+fn finish_watchdog(state: &AppState) {
+    if let Some(dog) = state.watchdog.lock().ok().and_then(|mut w| w.take()) {
+        dog.finish();
+    }
 }
 
 #[tauri::command]
@@ -155,18 +221,22 @@ fn live(state: State<AppState>) -> Option<LiveState> {
 }
 
 #[tauri::command]
-fn stop_session(state: State<AppState>) -> Result<LoadedSession, String> {
+fn stop_session(app: AppHandle, state: State<AppState>) -> Result<LoadedSession, String> {
     let recorder = state
         .recorder
         .lock()
         .map_err(|e| e.to_string())?
         .take()
         .ok_or("No session is running.")?;
+    let result = recorder.stop();
+    // The recorder has restored the power limit; the watchdog can now exit.
+    finish_watchdog(&state);
+    let _ = app.global_shortcut().unregister(PANIC_SHORTCUT);
     let SessionResult {
         dir,
         summary,
         samples,
-    } = recorder.stop()?;
+    } = result?;
     Ok(LoadedSession {
         id: session_id(&dir),
         summary,
@@ -280,13 +350,33 @@ fn open_sessions_folder(app: AppHandle) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    // Watchdog mode: wait for the parent Overwatt to exit, then undo any power
+    // limit it left lowered. No window is created.
+    if std::env::args().any(|a| a == WATCHDOG_ARG) {
+        let _ = control::run_watchdog(&control::state_dir());
+        return;
+    }
+
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState::default())
+        .setup(|app| {
+            // An earlier eco session may have been cut short (crash, killed process):
+            // put the original power limit back before anything else.
+            if let Ok(Some(w)) = control::recover(&control::state_dir()) {
+                *app.state::<AppState>()
+                    .recovered_w
+                    .lock()
+                    .expect("fresh state") = Some(w);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             status,
             idle_sample,
             start_session,
+            disable_eco,
             live,
             stop_session,
             list_sessions,
@@ -295,8 +385,20 @@ fn main() {
             export_report,
             open_sessions_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Overwatt");
+        .build(tauri::generate_context!())
+        .expect("error while building Overwatt");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            // Closing the window ends the session, which restores the power limit.
+            let state = handle.state::<AppState>();
+            let recorder = state.recorder.lock().ok().and_then(|mut r| r.take());
+            if let Some(recorder) = recorder {
+                let _ = recorder.stop();
+            }
+            finish_watchdog(&state);
+        }
+    });
 }
 
 #[cfg(test)]
