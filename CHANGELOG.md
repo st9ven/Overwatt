@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Windows release now bundles PresentMon 2.6.0 (MIT, Intel) with its license, so FPS works out of the box.
+- New logo and README layout; Spanish README is a secondary translation.
+
+### Fixed
+- Release packaging failed while writing SHA256SUMS.txt.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

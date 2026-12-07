@@ -1,94 +1,77 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="overwatt" width="360">
+  </picture>
+</p>
 
-# Overwatt
+<p align="center">
+  <b>Descubre cuánta energía gasta tu GPU en frames que nunca llegas a ver.</b><br>
+  Mide tu tarjeta gráfica mientras juegas y te dice cuántos vatios podrías ahorrar sin perder fluidez.<br>
+  Solo lectura, sin conexión y seguro por diseño.
+</p>
 
-**Descubre cuánta energía gasta tu GPU en frames que nunca llegas a ver.**
+<p align="center"><a href="README.md">English</a></p>
 
-[English](README.md) · [Seguridad](SAFETY.md) · [Arquitectura](docs/architecture.md)
-
-<img src="docs/img/report-light.png" width="720" alt="Informe de Overwatt con un ahorro posible del 35%">
-
-</div>
+<p align="center">
+  <img src="assets/report-light.png" alt="Informe de Overwatt con un ahorro posible del 35% y un aviso de consumo alto en reposo" width="760">
+  <br>
+  <sub>Informe generado con <code>overwatt observe --demo</code> (sesión simulada de una RTX 3060 Ti).</sub>
+</p>
 
 ---
 
-La mayoría de las GPUs funcionan a máxima potencia aunque el juego ya vaya muy
-por encima de la frecuencia del monitor. Una 3060 Ti dando 140 FPS en una
-pantalla de 60 Hz puede gastar **60-70 W más de lo necesario**, con más calor,
-más ruido y una factura de luz más alta.
+Tu GPU funciona a máxima potencia aunque el juego ya vaya muy por encima de la frecuencia de tu monitor. Una tarjeta dando 140 FPS en una pantalla de 60 Hz puede gastar **entre 60 y 70 W más de lo necesario**: más calor, más ruido y una factura de luz más alta, por frames que tu pantalla nunca muestra.
 
-Overwatt lo mide. Mientras juegas registra consumo, FPS, relojes y temperatura,
-y luego te dice cuántos vatios podrías ahorrar **sin perder ningún frame visible**.
+**Overwatt mide ese desperdicio.** Déjalo funcionando mientras juegas. Registra consumo, FPS, relojes y temperatura, y te dice cuántos vatios ahorrarías con un límite de potencia más bajo manteniendo tus FPS objetivo. Nunca cambia nada en tu PC.
 
-## Características
+```powershell
+.\overwatt.exe observe --target-fps 60
+```
 
-- **Medidas reales**: consumo, uso, relojes, temperatura y VRAM desde el driver
-  de NVIDIA (NVML), y FPS de cada juego con Intel PresentMon.
-- **Estimación de ahorro**: un modelo conservador del límite de potencia más bajo
-  que mantiene tus FPS objetivo, siempre dentro de los límites reales de tu tarjeta.
-- **Diagnóstico**: detecta consumo alto en reposo (un desperdicio muy común e
-  invisible), sobrecalentamiento y VRAM al límite, con las causas probables.
-- **Informe offline**: un solo archivo HTML con gráficas interactivas, modo claro
-  y oscuro y los datos en bruto. Sin internet y sin rastreo.
-- **Seguro por diseño**: la versión 0.1 es solo de lectura y la CI lo comprueba
-  en cada cambio. Consulta [SAFETY.md](SAFETY.md).
-- **Compatible con antitrampas**: no inyecta nada en los juegos.
+## Qué detecta
 
-## Inicio rápido
+| | Hallazgo | Qué significa |
+|---|---|---|
+| ⚡ | **Potencia de sobra** | Tu GPU da más FPS que tu objetivo. Overwatt estima los vatios que ahorraría un límite de potencia con la misma fluidez. |
+| 💤 | **Consumo alto en reposo** | La tarjeta gasta más de 40 W en el escritorio en lugar de 15 a 25 W. Suele deberse a varios monitores, al modo "máximo rendimiento" del driver o a una app que mantiene la GPU despierta. |
+| 🌡️ | **Temperatura** | La GPU llega a 83 °C o más. Conviene revisar la ventilación y el polvo. |
+| 🧠 | **VRAM al límite** | La memoria de vídeo pasa del 90%, una causa habitual de tirones. |
 
-1. Descarga `overwatt-vX.Y.Z-windows-x64.zip` de
-   [Releases](https://github.com/st9ven/Overwatt/releases) y descomprímelo.
-2. *(Opcional, para medir FPS)* Descarga la versión de consola de
-   [PresentMon](https://github.com/GameTechDev/PresentMon/releases)
-   (`PresentMon-2.x.x-x64.exe`) en la misma carpeta.
-3. Abre una terminal **como administrador** en esa carpeta y ejecuta:
+Cada sesión termina con un resumen en la terminal y un **informe HTML** completo: gráficas interactivas, modo claro y oscuro y los datos en bruto, en un solo archivo que funciona sin internet.
+
+## Seguro por diseño
+
+La versión 0.1 es estrictamente de **solo lectura**, y eso se comprueba automáticamente en cada commit:
+
+- Nunca cambia límites de potencia, relojes, voltaje, ventiladores, drivers, el registro ni la BIOS.
+- Nunca inyecta nada en los juegos: los FPS se leen del sistema de eventos de Windows, así que es compatible con los antitrampas.
+- Nunca se conecta a internet.
+
+Más detalles en [SAFETY.md](SAFETY.md).
+
+## Cómo empezar
+
+Necesitas Windows y una GPU NVIDIA.
+
+1. Descarga `overwatt-vX.Y.Z-windows-x64.zip` de [Releases](https://github.com/st9ven/Overwatt/releases/latest) y descomprímelo. Incluye [PresentMon](https://github.com/GameTechDev/PresentMon) para medir los FPS.
+2. En esa carpeta, haz clic derecho en un espacio vacío y elige **Abrir en Terminal**. Ábrela **como administrador** para medir FPS.
+3. Inicia una sesión, juega un rato y pulsa **Ctrl+C**:
 
 ```powershell
 .\overwatt.exe info                       # tu GPU y sus límites de potencia
-.\overwatt.exe observe --target-fps 60    # juega un rato y pulsa Ctrl+C
+.\overwatt.exe observe --target-fps 60    # grabar una sesión
 ```
 
-4. Genera el informe:
+4. Genera el informe con el paquete de Python de la misma release:
 
 ```powershell
-pip install overwatt_report-0.1.0-py3-none-any.whl   # de la misma release
+pip install overwatt_report-0.1.0-py3-none-any.whl
 overwatt-report sessions --open
 ```
 
-¿No tienes una GPU NVIDIA? Prueba todo con datos simulados:
-
-```bash
-overwatt observe --demo && overwatt-report sessions --open
-```
-
-## Cómo funciona
-
-Un agente pequeño en Rust lee la GPU dos veces por segundo y guarda archivos
-JSON. Un paquete de Python sin dependencias los convierte en el informe. La
-fórmula de ahorro y el formato de los archivos están en
-[docs/architecture.md](docs/architecture.md).
-
-## Hoja de ruta
-
-- [x] **v0.1 Observación**: medir, estimar e informar (solo lectura)
-- [ ] **v0.2 Modo adaptativo**: bajar el límite de potencia automáticamente para
-      mantener los FPS objetivo, con las reglas de [SAFETY.md](SAFETY.md)
-- [ ] **Asesor híbrido**: sugerir mover apps ligeras (navegador, Discord) a la
-      gráfica integrada del procesador para liberar la tarjeta dedicada
-- [ ] Perfiles por juego que se aprenden con el uso
-- [ ] Soporte para AMD (ADLX) y Linux
-- [ ] Tabla comunitaria de eficiencia (FPS por vatio según GPU y juego)
-
-## Contribuir
-
-Lo más valioso son los resultados de GPUs reales: graba una sesión y abre un
-issue de tipo *Share a result*. Para código, consulta [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Créditos
-
-Creado y mantenido por **[st9ven](https://github.com/st9ven)**, con Claude (Anthropic) como colaborador.
+**¿No tienes una GPU NVIDIA?** Prueba todo con datos simulados: `overwatt observe --demo`.
 
 ## Licencia
 
-[MIT](LICENSE) © st9ven. PresentMon es un proyecto independiente de Intel con su propia
-licencia y no se incluye en este repositorio.
+MIT. Hecho con [Claude Code](https://claude.com/claude-code). PresentMon es © Intel Corporation, con licencia MIT; su licencia se incluye en cada release.
