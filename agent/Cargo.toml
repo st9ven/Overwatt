@@ -1,0 +1,26 @@
+[package]
+name = "overwatt-agent"
+version = "0.1.0"
+edition = "2024"
+description = "Read-only GPU telemetry agent that measures how much power your games actually need."
+license = "MIT"
+readme = "../README.md"
+keywords = ["gpu", "nvidia", "power", "efficiency", "telemetry"]
+categories = ["command-line-utilities", "hardware-support"]
+
+[[bin]]
+name = "overwatt"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
+nvml-wrapper = "0.13.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

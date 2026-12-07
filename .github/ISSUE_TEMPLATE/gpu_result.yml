@@ -1,0 +1,21 @@
+name: Share a result
+description: Add your GPU's numbers to the community efficiency table
+labels: [community-data]
+body:
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU model
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and settings
+  - type: textarea
+    id: summary
+    attributes:
+      label: Contents of summary.json
+      render: json
+    validations:
+      required: true

@@ -1,0 +1,37 @@
+{
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060 Ti (demo)",
+    "driver": "demo",
+    "min_power_limit_w": 100.0,
+    "max_power_limit_w": 248.0,
+    "default_power_limit_w": 225.0,
+    "enforced_power_limit_w": 225.0
+  },
+  "target_fps": 60.0,
+  "duration_s": 119.0,
+  "samples": 120,
+  "avg_power_w": 156.70000000000002,
+  "max_power_w": 215.968,
+  "energy_wh": 5.210527777777779,
+  "avg_temp_c": 62.25,
+  "avg_gpu_util_pct": 66.7,
+  "avg_fps": 118.61899999999999,
+  "fps_per_watt": 0.620010337658114,
+  "est_savings_w": 67.36707699054003,
+  "est_savings_pct": 35.212136463757815,
+  "est_energy_saved_wh": 1.6702067817627209,
+  "idle_median_power_w": 66.36,
+  "top_app": "game.exe",
+  "findings": [
+    {
+      "severity": "opportunity",
+      "code": "power-headroom",
+      "message": "While gaming, your GPU averaged 119 FPS against a 60 FPS target. A power limit could save about 67 W (35%) with the same smoothness."
+    },
+    {
+      "severity": "warning",
+      "code": "high-idle-power",
+      "message": "At idle the GPU draws 66 W; around 15-25 W is typical. Common causes: several monitors at different refresh rates, 'Prefer maximum performance' in the NVIDIA Control Panel, or a browser/app holding the GPU awake."
+    }
+  ]
+}
