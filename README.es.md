@@ -41,7 +41,7 @@
 
 **Modo eco (opcional).** Actívalo antes de empezar: mientras el juego vaya muy por encima de tu objetivo, Overwatt baja el límite de potencia de la tarjeta; si los FPS bajan, devuelve toda la potencia al instante. Al terminar, o si algo falla, el límite original vuelve. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd> lo desactiva desde dentro de cualquier juego.
 
-Cada sesión se guarda en `Documentos\Overwatt\sessions`, y con **Save & share report** obtienes un informe HTML para compartir.
+Las sesiones se guardan solo en tu PC (**History → Open folder** te lleva a ellas), y con **Save & share report** obtienes un informe HTML para compartir.
 
 ## Seguridad
 

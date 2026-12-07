@@ -180,7 +180,7 @@ Details, constants and the file format: [docs/architecture.md](docs/architecture
 - **Enforced in CI.** [`tools/safety_audit.py`](tools/safety_audit.py) fails the build if any code other than `agent/src/control.rs` changes GPU state, if that module uses anything but the power-limit setter, or if any restore safeguard disappears. It also bans `nvidia-smi`, registry access and `unsafe`.
 - **Defense in depth.** Restore on stop, on error unwinding, from a watchdog process if Overwatt is killed, from a recovery file on next launch, and by the driver on reboot.
 - **No injection.** Frame data comes from Windows event tracing, outside the game.
-- **Local data.** Sessions are plain files in `Documents\Overwatt\sessions` (app) or the folder you choose (CLI).
+- **Private by default.** Sessions never leave your machine. They are plain JSON files you can inspect, share or delete.
 
 The full rule set is in [SAFETY.md](SAFETY.md).
 
@@ -226,6 +226,12 @@ Overwatt does not inject code, overlays or DLLs into games. Frame data comes fro
 <summary><b>How accurate is the savings estimate?</b></summary>
 
 Conservative by design: linear in frame rate, with a 10% margin, never below the driver's minimum limit. Treat it as a lower bound.
+</details>
+
+<details>
+<summary><b>Where are sessions stored?</b></summary>
+
+The desktop app keeps them in an `Overwatt\sessions` folder inside your Documents folder; **History → Open folder** takes you there. The CLI writes to `./sessions`, or to the folder given with `--out`.
 </details>
 
 <details>
