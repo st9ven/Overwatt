@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static safety audit for the Overwatt agent.
+"""Static safety audit for the Overwatt agent and desktop app.
 
 Overwatt promises that the observe mode never changes anything on the user's
 machine. This script turns that promise into a CI gate: it scans the Rust
@@ -17,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "agent" / "src"
+APP_SRC = ROOT / "app" / "src"
+SOURCES = (SRC, APP_SRC)
 
 # Anything that can change GPU, driver or OS state.
 FORBIDDEN = {
@@ -43,18 +45,19 @@ def code_lines(path: Path):
         yield n, line.split("//")[0]
 
 
-def audit(src: Path = SRC) -> list[str]:
+def audit(*srcs: Path) -> list[str]:
+    srcs = srcs or SOURCES
     problems = []
-    files = sorted(src.rglob("*.rs"))
+    files = sorted(f for src in srcs for f in src.rglob("*.rs"))
     if not files:
-        return [f"no Rust sources found in {src}"]
+        return [f"no Rust sources found in {', '.join(map(str, srcs))}"]
     for f in files:
         for n, line in code_lines(f):
             for pattern, why in FORBIDDEN.items():
                 if re.search(pattern, line):
-                    problems.append(f"{f.relative_to(src)}:{n}: {why}\n    {line.strip()}")
+                    problems.append(f"{f.relative_to(f.parents[1])}:{n}: {why}\n    {line.strip()}")
             if "Command::new" in line and f.name not in ALLOWED_SPAWN:
-                problems.append(f"{f.relative_to(src)}:{n}: process spawn outside {ALLOWED_SPAWN}")
+                problems.append(f"{f.relative_to(f.parents[1])}:{n}: process spawn outside {ALLOWED_SPAWN}")
     return problems
 
 
@@ -64,7 +67,8 @@ def main() -> int:
         print("Safety audit FAILED - observe mode must stay read-only:\n")
         print("\n".join(problems))
         return 1
-    print(f"Safety audit passed: {len(list(SRC.rglob('*.rs')))} files, no state-changing calls.")
+    count = sum(len(list(src.rglob("*.rs"))) for src in SOURCES)
+    print(f"Safety audit passed: {count} files in agent/ and app/, no state-changing calls.")
     return 0
 
 

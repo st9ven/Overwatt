@@ -13,7 +13,7 @@ env:
 
 jobs:
   safety-audit:
-    name: Safety audit (observe mode is read-only)
+    name: Safety audit (read-only guarantee)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,33 +23,55 @@ jobs:
       - run: python tools/safety_audit.py
       - run: pip install pytest && cd tools && pytest -q
 
-  agent:
-    name: Agent (Rust) · ${{ matrix.os }}
+  rust:
+    name: Rust · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-    defaults:
-      run:
-        working-directory: agent
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: agent
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - name: Linux dependencies for the desktop app
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release -p overwatt-agent
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'windows-latest'
+        if: runner.os == 'Windows'
         with:
-          name: overwatt-windows-x64
-          path: agent/target/release/overwatt.exe
+          name: overwatt-cli-windows-x64
+          path: target/release/overwatt.exe
+
+  installer:
+    name: Windows installer
+    needs: [rust, safety-audit]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Bundle PresentMon
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/fetch-presentmon.ps1
+      - name: Build installer
+        working-directory: app
+        run: npx --yes @tauri-apps/cli@2 build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overwatt-installer-windows-x64
+          path: target/release/bundle/nsis/*.exe
 
   report:
     name: Report (Python ${{ matrix.python }})
@@ -68,18 +90,16 @@ jobs:
 
   end-to-end:
     name: End-to-end (agent → report)
-    needs: [agent, report]
+    needs: [rust, report]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: agent
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: cargo run --release --manifest-path agent/Cargo.toml -- observe --demo --out sessions
+      - run: cargo run --release -p overwatt-agent -- observe --demo --out sessions
       - run: pip install ./report && overwatt-report sessions
       - uses: actions/upload-artifact@v4
         with:
