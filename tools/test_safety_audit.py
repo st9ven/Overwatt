@@ -50,3 +50,9 @@ def test_ignores_comments_and_tests(tmp_path: Path):
         "// never call .set_power(\nfn ok() {}\n#[cfg(test)]\nmod t { fn a(d: D) { d.set_x(1); } }",
     )
     assert audit(tmp_path) == []
+
+
+def test_app_may_not_use_nvml_directly():
+    from safety_audit import APP_FORBIDDEN
+
+    assert any(__import__("re").search(p, "use nvml_wrapper::Nvml;") for p in APP_FORBIDDEN)

@@ -29,16 +29,25 @@ SOURCES = (SRC, APP_SRC)
 CONTROL_FILE = "control.rs"
 ALLOWED_SETTER = "set_power_management_limit"
 
-# Anything that can change GPU, driver or OS state.
+# Anything that can change GPU, driver or OS state, checked everywhere.
 FORBIDDEN = {
-    r"\.set_(?!power_management_limit\()\w+\(": "NVML setter other than the power limit",
-    r"\.reset_\w+\(": "NVML reset (changes GPU state)",
-    r"\.clear_\w+\(": "NVML clear (changes GPU state)",
     r"nvmlDevice(Set|Reset|Clear)": "raw NVML mutating call",
     r"nvidia-smi": "nvidia-smi can change clocks and limits",
     r"\bwinreg\b|RegSetValue|HKEY_": "Windows registry access",
     r"\bunsafe\b": "unsafe code",
 }
+# GPU access lives in the core library (agent/src). There, setter-shaped calls are
+# checked strictly. The desktop app may not use NVML at all, so builder methods such
+# as a file dialog's `set_title` cannot reach the GPU.
+CORE_FORBIDDEN = {
+    r"\.set_(?!power_management_limit\()\w+\(": "NVML setter other than the power limit",
+    r"\.reset_\w+\(": "NVML reset (changes GPU state)",
+    r"\.clear_\w+\(": "NVML clear (changes GPU state)",
+}
+APP_FORBIDDEN = {
+    r"\bnvml_wrapper\b|\bNvml\b": "the desktop app must reach the GPU only through overwatt-core",
+}
+
 # Processes that may be started, and where: PresentMon (read-only ETW tracing)
 # and the eco watchdog (a copy of Overwatt that restores the power limit).
 ALLOWED_SPAWN = {"frames.rs", CONTROL_FILE}
@@ -53,6 +62,15 @@ REQUIRED = [
     ),
     (CONTROL_FILE, r"write_record\(", "recovery file written before the first change"),
     (CONTROL_FILE, r"pub fn run_watchdog", "watchdog that restores if Overwatt dies"),
+    (CONTROL_FILE, r"fn changed_by_someone_else", "step aside when another program changed the limit"),
+    (CONTROL_FILE, r"try_lock\(&state_dir\)", "only one eco session at a time"),
+    (CONTROL_FILE, r"gpu\.current_mw != rec\.last_applied_mw", "recovery only undoes Overwatt's own limit"),
+    (
+        CONTROL_FILE,
+        r"\.clamp\(gpu\.min_mw\.min\(gpu\.default_mw\), gpu\.default_mw\)",
+        "recovery never exceeds the default",
+    ),
+    (CONTROL_FILE, r"device_by_uuid", "recovery targets the same physical GPU"),
     ("recorder.rs", r"restore_or_warn\(", "restore when a session ends"),
     ("eco.rs", r"fps < target \* RESTORE_BELOW", "performance-first restore below target"),
 ]
@@ -83,8 +101,10 @@ def audit(*srcs: Path, required: bool | None = None) -> list[str]:
         return [f"no Rust sources found in {', '.join(map(str, srcs))}"]
     for f in files:
         rel = f.relative_to(f.parents[1])
+        in_app = APP_SRC in f.parents
+        rules = {**FORBIDDEN, **(APP_FORBIDDEN if in_app else CORE_FORBIDDEN)}
         for n, line in code_lines(f):
-            for pattern, why in FORBIDDEN.items():
+            for pattern, why in rules.items():
                 if re.search(pattern, line):
                     problems.append(f"{rel}:{n}: {why}\n    {line.strip()}")
             if ALLOWED_SETTER in line and f.name != CONTROL_FILE:
