@@ -2,6 +2,8 @@
 //! model. Used by the `overwatt` command line tool and the desktop app.
 
 pub mod analysis;
+pub mod control;
+pub mod eco;
 pub mod frames;
 pub mod model;
 pub mod recorder;

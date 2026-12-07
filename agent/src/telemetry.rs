@@ -5,9 +5,11 @@
 //! `nvmlDeviceSet*`, ...). This is enforced in CI by `tools/safety_audit.py`
 //! and by the `read_only_contract` unit test at the bottom of this file.
 
+use crate::control::DemoPowerControl;
 use crate::model::{GpuInfo, Sample};
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
+use std::sync::{Arc, Mutex};
 
 /// Anything that can produce GPU samples.
 pub trait GpuSource {
@@ -94,11 +96,26 @@ impl GpuSource for NvmlSource {
 /// in CI) on machines without an NVIDIA card. Modelled on an RTX 3060 Ti.
 pub struct DemoSource {
     step: u64,
+    /// Power limit set by a paired [`crate::control::DemoPowerControl`], if any.
+    limit: Option<Arc<Mutex<Option<f64>>>>,
 }
 
 impl DemoSource {
     pub fn new() -> Self {
-        Self { step: 0 }
+        Self {
+            step: 0,
+            limit: None,
+        }
+    }
+
+    /// A demo GPU that reacts to eco mode, plus the control that drives it.
+    pub fn with_eco() -> (Self, DemoPowerControl) {
+        let shared = Arc::new(Mutex::new(None));
+        let src = Self {
+            step: 0,
+            limit: Some(shared.clone()),
+        };
+        (src, DemoPowerControl::new(shared))
     }
 
     /// Small deterministic jitter in [-1, 1] so charts look like real data.
@@ -139,12 +156,27 @@ impl GpuSource for DemoSource {
             80..=109 => (150.0, 71, Some(74.0), Some("indie.exe")),
             _ => (22.0, 3, None, None),
         };
+        // Under a lower power limit the GPU draws at most the limit and, following
+        // the same linear model as the analysis, renders proportionally fewer frames.
+        let limit = self
+            .limit
+            .as_ref()
+            .and_then(|l| l.lock().ok().and_then(|g| *g));
+        let (power, fps) = match limit {
+            Some(l) if l < power && fps.is_some() => {
+                const STATIC_W: f64 = 34.0;
+                let ratio = ((l - STATIC_W) / (power - STATIC_W)).clamp(0.0, 1.0);
+                (l - 2.0, fps.map(|f| f * ratio))
+            }
+            _ => (power, fps),
+        };
         let j = self.jitter(1);
         let util = (util as f64 + 2.0 * self.jitter(2)).clamp(0.0, 100.0) as u32;
         let busy = util > 50;
         Sample {
             t,
-            power_w: Some(power + 4.0 * j),
+            // A real GPU never draws more than its limit; keep the jitter under it.
+            power_w: Some(limit.map_or(power + 4.0 * j, |l| (power + 4.0 * j).min(l))),
             gpu_util_pct: Some(util),
             mem_util_pct: Some(if busy { 55 } else { 3 }),
             temp_c: Some(if busy { 68 } else { 45 }),
@@ -154,7 +186,7 @@ impl GpuSource for DemoSource {
             vram_total_mb: Some(8192),
             fps: fps.map(|f| f + 3.0 * self.jitter(3)),
             app: app.map(str::to_owned),
-            est_cap_w: None,
+            ..Default::default()
         }
     }
 }

@@ -5,6 +5,8 @@
 //! the summary when stopped. It only ever *reads* the GPU.
 
 use crate::analysis;
+use crate::control::PowerControl;
+use crate::eco::{Action, EcoController};
 use crate::frames::PresentMon;
 use crate::model::{Sample, Summary};
 use crate::telemetry::GpuSource;
@@ -42,6 +44,10 @@ pub struct LiveState {
     pub finished: bool,
     /// Non-fatal problems, e.g. PresentMon could not be started.
     pub warnings: Vec<String>,
+    /// Eco mode is on for this session (it can be switched off while recording).
+    pub eco_active: bool,
+    /// Power limit eco mode currently applies, when it is lowered.
+    pub eco_limit_w: Option<f64>,
 }
 
 /// Result of a finished session.
@@ -55,15 +61,19 @@ pub struct SessionResult {
 /// A running recording.
 pub struct Recorder {
     stop: Arc<AtomicBool>,
+    eco_off: Arc<AtomicBool>,
     live: Arc<Mutex<LiveState>>,
     handle: JoinHandle<Result<SessionResult, String>>,
 }
 
 impl Recorder {
     /// Create the session folder and start sampling on a background thread.
+    /// `eco`, when given, enables eco mode: the recorder lowers the power limit
+    /// through it and always restores the original limit when the session ends.
     pub fn start(
         mut source: Box<dyn GpuSource + Send>,
         cfg: RecorderConfig,
+        eco: Option<Box<dyn PowerControl>>,
         mut on_sample: impl FnMut(&Sample) + Send + 'static,
     ) -> Result<Self, String> {
         let stamp = SystemTime::now()
@@ -92,12 +102,21 @@ impl Recorder {
         };
 
         let stop = Arc::new(AtomicBool::new(false));
-        let (stop_t, live_t) = (stop.clone(), live.clone());
+        let eco_off = Arc::new(AtomicBool::new(false));
+        let (stop_t, live_t, eco_off_t) = (stop.clone(), live.clone(), eco_off.clone());
+        let mut eco = eco.map(|ctl| {
+            let controller = EcoController::new(cfg.target_fps, ctl.limits());
+            (ctl, controller)
+        });
+        if let Ok(mut l) = live.lock() {
+            l.eco_active = eco.is_some();
+        }
         let handle = thread::spawn(move || {
             let info = source.info();
             let start = Instant::now();
             let mut samples = Vec::new();
             let mut tick: u32 = 0;
+            let mut eco_stats = None;
             let outcome: Result<(), String> = loop {
                 if stop_t.load(Ordering::SeqCst) {
                     break Ok(());
@@ -115,6 +134,28 @@ impl Recorder {
                     s.app = Some(app);
                 }
                 s.est_cap_w = analysis::sample_cap(&info, &s, cfg.target_fps);
+                if let Some((ctl, controller)) = eco.as_mut() {
+                    if eco_off_t.load(Ordering::SeqCst) {
+                        restore_or_warn(ctl.as_mut(), &live_t);
+                        eco_stats = Some(controller.stats().clone());
+                        eco = None;
+                    } else {
+                        let result = match controller.update(t, s.fps, s.power_w) {
+                            Action::Set(w) => ctl.apply_limit_w(w),
+                            Action::Restore => ctl.restore(),
+                            Action::None => Ok(()),
+                        };
+                        if let Err(e) = result {
+                            // Never keep running in an uncertain state: restore and stop eco.
+                            push_warning(&live_t, format!("Eco mode turned off: {e}"));
+                            restore_or_warn(ctl.as_mut(), &live_t);
+                            eco_stats = Some(controller.stats().clone());
+                            eco = None;
+                        } else if controller.is_lowered() {
+                            s.power_limit_w = Some(controller.current_w());
+                        }
+                    }
+                }
                 if let Err(e) = serde_json::to_writer(&mut log, &s)
                     .map_err(|e| e.to_string())
                     .and_then(|()| writeln!(log).map_err(|e| e.to_string()))
@@ -125,6 +166,8 @@ impl Recorder {
                 if let Ok(mut l) = live_t.lock() {
                     l.latest = Some(s.clone());
                     l.samples += 1;
+                    l.eco_active = eco.is_some();
+                    l.eco_limit_w = s.power_limit_w;
                 }
                 samples.push(s);
                 tick += 1;
@@ -143,12 +186,22 @@ impl Recorder {
                 }
             };
             drop(presentmon);
+            // The session is over: the original power limit comes back first.
+            if let Some((mut ctl, controller)) = eco.take() {
+                restore_or_warn(ctl.as_mut(), &live_t);
+                eco_stats = Some(controller.stats().clone());
+            }
             if let Ok(mut l) = live_t.lock() {
                 l.finished = true;
+                l.eco_active = false;
+                l.eco_limit_w = None;
             }
             outcome?;
             log.flush().map_err(|e| e.to_string())?;
-            let summary = analysis::summarize(info, &samples, cfg.target_fps);
+            let mut summary = analysis::summarize(info, &samples, cfg.target_fps);
+            if let Some(stats) = eco_stats {
+                analysis::add_eco(&mut summary, stats, &samples);
+            }
             let json = serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
             fs::write(dir.join("summary.json"), json).map_err(|e| e.to_string())?;
             Ok(SessionResult {
@@ -157,12 +210,27 @@ impl Recorder {
                 samples,
             })
         });
-        Ok(Self { stop, live, handle })
+        Ok(Self {
+            stop,
+            eco_off,
+            live,
+            handle,
+        })
     }
 
     /// Flag that stops the loop; safe to set from a Ctrl+C handler.
     pub fn stop_flag(&self) -> Arc<AtomicBool> {
         self.stop.clone()
+    }
+
+    /// Switch eco mode off immediately (restores the original limit); recording continues.
+    pub fn disable_eco(&self) {
+        self.eco_off.store(true, Ordering::SeqCst);
+    }
+
+    /// Flag form of [`Recorder::disable_eco`], for hotkeys and signal handlers.
+    pub fn eco_off_flag(&self) -> Arc<AtomicBool> {
+        self.eco_off.clone()
     }
 
     /// Snapshot of the running session.
@@ -184,6 +252,17 @@ impl Recorder {
     pub fn stop(self) -> Result<SessionResult, String> {
         self.stop.store(true, Ordering::SeqCst);
         self.wait()
+    }
+}
+
+fn restore_or_warn(ctl: &mut dyn PowerControl, live: &Arc<Mutex<LiveState>>) {
+    if let Err(e) = ctl.restore() {
+        push_warning(
+            live,
+            format!(
+                "Could not restore the original power limit ({e}). Restarting the PC restores it."
+            ),
+        );
     }
 }
 
@@ -218,8 +297,13 @@ mod tests {
     #[test]
     fn demo_session_runs_to_duration_and_writes_files() {
         let dir = tmp("full");
-        let rec =
-            Recorder::start(Box::new(DemoSource::new()), cfg(&dir, Some(120.0)), |_| {}).unwrap();
+        let rec = Recorder::start(
+            Box::new(DemoSource::new()),
+            cfg(&dir, Some(120.0)),
+            None,
+            |_| {},
+        )
+        .unwrap();
         let res = rec.wait().unwrap();
         assert_eq!(res.samples.len(), 120);
         assert!(res.dir.join("summary.json").exists());
@@ -233,9 +317,71 @@ mod tests {
     }
 
     #[test]
+    fn eco_lowers_power_keeps_target_and_always_restores() {
+        let dir = tmp("eco");
+        let (src, ctl) = DemoSource::with_eco();
+        let probe = ctl.clone();
+        let rec = Recorder::start(
+            Box::new(src),
+            cfg(&dir, Some(120.0)),
+            Some(Box::new(ctl)),
+            |_| {},
+        )
+        .unwrap();
+        let res = rec.wait().unwrap();
+        // Restored at the end of the session.
+        assert_eq!(probe.current_limit(), None);
+        let eco = res.summary.eco.as_ref().expect("eco stats");
+        assert!(eco.changes > 0 && eco.lowest_limit_w.unwrap() >= 100.0);
+        // While gaming, the demo GPU drew clearly less than its uncapped 212 W...
+        let gaming: Vec<_> = res
+            .samples
+            .iter()
+            .filter(|s| (40.0..80.0).contains(&s.t))
+            .collect();
+        let avg_power = gaming.iter().filter_map(|s| s.power_w).sum::<f64>() / gaming.len() as f64;
+        assert!(avg_power < 190.0, "avg power {avg_power}");
+        // ...and stayed at or above the 60 FPS target.
+        assert!(
+            gaming
+                .iter()
+                .filter_map(|s| s.fps)
+                .all(|f| f >= 60.0 * 1.03 - 3.0)
+        );
+        assert!(res.summary.findings.iter().any(|f| f.code == "eco-applied"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn disabling_eco_mid_session_restores_immediately() {
+        let dir = tmp("eco-off");
+        let (src, ctl) = DemoSource::with_eco();
+        let shared = ctl.clone();
+        let mut c = cfg(&dir, Some(120.0));
+        c.simulated_tick = Some(Duration::from_millis(2));
+        let rec = Recorder::start(Box::new(src), c, Some(Box::new(ctl)), |_| {}).unwrap();
+        while rec.live().latest.as_ref().is_none_or(|s| s.t < 50.0) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        rec.disable_eco();
+        thread::sleep(Duration::from_millis(20));
+        assert!(!rec.live().eco_active);
+        let res = rec.wait().unwrap();
+        assert!(
+            res.samples
+                .iter()
+                .filter(|s| s.t > 60.0)
+                .all(|s| s.power_limit_w.is_none())
+        );
+        assert_eq!(shared.current_limit(), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn stop_ends_an_open_session() {
         let dir = tmp("stop");
-        let rec = Recorder::start(Box::new(DemoSource::new()), cfg(&dir, None), |_| {}).unwrap();
+        let rec =
+            Recorder::start(Box::new(DemoSource::new()), cfg(&dir, None), None, |_| {}).unwrap();
         thread::sleep(Duration::from_millis(30));
         assert!(rec.live().samples > 0);
         let res = rec.stop().unwrap();

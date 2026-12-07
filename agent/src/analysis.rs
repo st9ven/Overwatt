@@ -12,6 +12,7 @@
 //! margin is added on top, and the result can never go below the driver's
 //! minimum power limit, because that is the only knob Overwatt will ever use.
 
+use crate::eco::EcoStats;
 use crate::model::{Finding, GpuInfo, Sample, Severity, Summary, UncappedStats};
 
 /// Share of the default power limit treated as baseline (memory, VRM, fans...).
@@ -109,6 +110,52 @@ fn energy_wh(points: &[(f64, f64)]) -> Option<f64> {
         .map(|w| (w[1].0 - w[0].0) * (w[0].1 + w[1].1) / 2.0)
         .sum();
     Some(joules / 3600.0)
+}
+
+/// Attach eco-mode statistics and an explanatory finding to a summary.
+pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
+    let lowered: Vec<&Sample> = samples
+        .iter()
+        .filter(|s| s.power_limit_w.is_some())
+        .collect();
+    let with_fps = samples.iter().filter(|s| s.fps.is_some()).count();
+    if !lowered.is_empty() && with_fps > 0 {
+        let share = 100.0 * lowered.len() as f64 / with_fps as f64;
+        let avg_limit =
+            mean(lowered.iter().filter_map(|s| s.power_limit_w)).unwrap_or(stats.ceiling_w);
+        let restores = match stats.performance_restores {
+            0 => "Frame rate never fell below your target.".to_string(),
+            1 => "Frame rate fell below your target once; full power was restored immediately."
+                .to_string(),
+            n => format!(
+                "Frame rate fell below your target {n} times; each time full power was restored immediately."
+            ),
+        };
+        summary.findings.insert(
+            0,
+            Finding {
+                severity: Severity::Info,
+                code: "eco-applied".into(),
+                message: format!(
+                    "Eco mode lowered the power limit during {share:.0}% of gameplay, to {avg_limit:.0} W on average \
+                     (from {:.0} W). {restores} The original limit was restored when the session ended.",
+                    stats.ceiling_w
+                ),
+            },
+        );
+    } else {
+        summary.findings.insert(
+            0,
+            Finding {
+                severity: Severity::Info,
+                code: "eco-applied".into(),
+                message: "Eco mode was on but did not need to lower the power limit: the game never ran far \
+                          enough above your target."
+                    .into(),
+            },
+        );
+    }
+    summary.eco = Some(stats);
 }
 
 pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
@@ -281,6 +328,7 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         idle_median_power_w,
         top_app,
         uncapped,
+        eco: None,
         findings,
         gpu,
     }

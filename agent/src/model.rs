@@ -39,6 +39,9 @@ pub struct Sample {
     /// Estimated power cap (W) that would still reach the target FPS.
     /// Only set while the GPU is under load and FPS is known.
     pub est_cap_w: Option<f64>,
+    /// Power limit applied by eco mode at this sample; `None` when eco mode is off.
+    #[serde(default)]
+    pub power_limit_w: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,5 +98,8 @@ pub struct Summary {
     /// `default` keeps sessions recorded by older versions loadable.
     #[serde(default)]
     pub uncapped: Option<UncappedStats>,
+    /// Present when eco mode was on during the session.
+    #[serde(default)]
+    pub eco: Option<crate::eco::EcoStats>,
     pub findings: Vec<Finding>,
 }
