@@ -65,7 +65,7 @@ With **eco mode** on, Overwatt acts on it: it lowers the power limit while the g
 
 - **Eco mode (opt-in).** Holds your target FPS on less power by trimming the power limit in real time. Lower-only, performance-first, restored on exit, crash or reboot, with a global escape hotkey. See [Safety](#safety).
 - **Savings model.** Per-sample estimate of the power needed for a target FPS, bounded by the driver's real limits. Reported as watts, percent and kWh per year.
-- **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game process, so anti-cheat is not involved.
+- **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game: no overlay, no DLL, no access to the game process.
 - **Uncapped stretches.** Finds the parts of a session where the frame rate ran far above your target (often menus and loading screens) and what they cost in watts. Game-agnostic: it uses only measured FPS, power and your target.
 - **Diagnostics.** High idle draw (with likely causes), thermals and VRAM pressure.
 - **Desktop app.** Live power, FPS, load and temperature while you play; results, history and a one-click shareable report.
@@ -102,7 +102,7 @@ With **eco mode** on, Overwatt acts on it: it lowers the power limit while the g
 | Idle-draw diagnostics | ✓ | – | – |
 | Shareable offline report | ✓ | – | – |
 | No code injected into games | ✓ | – | ✓ |
-| Guaranteed read-only | ✓ | – (tuning tool) | – (can set limits) |
+| Changes settings only on request, with automatic restore | ✓ | – (tuning tool) | – (manual) |
 | Open source | ✓ | – | – |
 
 Afterburner and nvidia-smi are excellent at what they do. Overwatt answers a different question: *how much of my power is wasted, and how much could I save?*
@@ -180,7 +180,8 @@ Details, constants and the file format: [docs/architecture.md](docs/architecture
 - **Enforced in CI.** [`tools/safety_audit.py`](tools/safety_audit.py) fails the build if any code other than `agent/src/control.rs` changes GPU state, if that module uses anything but the power-limit setter, or if any restore safeguard disappears. It also bans `nvidia-smi`, registry access and `unsafe`.
 - **Defense in depth.** Restore on stop, on error unwinding, from a watchdog process if Overwatt is killed, from a recovery file on next launch, and by the driver on reboot.
 - **No injection.** Frame data comes from Windows event tracing, outside the game.
-- **Private by default.** Sessions never leave your machine. They are plain JSON files you can inspect, share or delete.
+- **Private by default.** No telemetry, analytics or update checks. Sessions never leave your machine; they are plain JSON files you can inspect, share or delete.
+- **Report security issues privately** as described in [SECURITY.md](SECURITY.md).
 
 The full rule set is in [SAFETY.md](SAFETY.md).
 
@@ -197,7 +198,7 @@ cd app && npx @tauri-apps/cli@2 dev                   # desktop app in dev mode
 npx @tauri-apps/cli@2 build                           # installer → target/release/bundle
 
 pip install -e report && pytest report                # report generator
-python tools/safety_audit.py                          # read-only guarantee
+python tools/safety_audit.py                          # state-change and restore checks
 ```
 
 Linux builds of the app need `libwebkit2gtk-4.1-dev` and `librsvg2-dev`; NVML telemetry itself works wherever the NVIDIA driver is installed.
@@ -217,9 +218,9 @@ Windows only delivers the graphics events PresentMon uses for frame rate to elev
 </details>
 
 <details>
-<summary><b>Is it safe with anti-cheat?</b></summary>
+<summary><b>What about anti-cheat?</b></summary>
 
-Overwatt does not inject code, overlays or DLLs into games. Frame data comes from Windows event tracing, outside the game process.
+Overwatt never touches the game process: no code injection, overlay or DLL. Frame data comes from Windows' own event tracing through Intel PresentMon, the same mechanism used by benchmarking tools, and eco mode only changes a driver-level power limit. We cannot speak for every anti-cheat system or game's terms of service; if in doubt, check them for your game.
 </details>
 
 <details>
@@ -231,7 +232,7 @@ Conservative by design: linear in frame rate, with a 10% margin, never below the
 <details>
 <summary><b>Where are sessions stored?</b></summary>
 
-The desktop app keeps them in an `Overwatt\sessions` folder inside your Documents folder; **History → Open folder** takes you there. The CLI writes to `./sessions`, or to the folder given with `--out`.
+The desktop app keeps them in its local app-data folder (`%LOCALAPPDATA%\io.github.st9ven.overwatt\sessions`); **History → Open folder** takes you there, and the uninstaller removes them if you choose to delete app data. Reports you export are saved wherever you pick. The CLI writes to `./sessions`, or to the folder given with `--out`.
 </details>
 
 <details>
@@ -269,6 +270,8 @@ Real-world data is the most valuable contribution: record a session and open a [
 ## License and credits
 
 Overwatt is licensed under the [MIT License](LICENSE). Copyright (c) 2026 st9ven and the Overwatt contributors.
+
+Overwatt is provided "as is", without warranty of any kind. NVIDIA, GeForce and RTX are trademarks of NVIDIA Corporation; Intel is a trademark of Intel Corporation. Overwatt is an independent project, not affiliated with or endorsed by either.
 
 Releases bundle [PresentMon](https://github.com/GameTechDev/PresentMon) by Intel, used under its MIT license, which ships alongside it. Third-party components and their licenses are listed in [ATTRIBUTION.md](ATTRIBUTION.md).
 

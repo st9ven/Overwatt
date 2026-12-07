@@ -92,6 +92,15 @@ FPS and average power against the rest of the session, as `summary.uncapped` and
 it behaves the same for every game; menus and loading screens are named only as the
 usual cause, never asserted.
 
+## Where things live
+
+| What | Where (Windows) |
+|---|---|
+| App sessions | `%LOCALAPPDATA%\io.github.st9ven.overwatt\sessions` (migrated from `Documents\Overwatt\sessions` used up to 0.4.0) |
+| Eco lock and recovery record | `%LOCALAPPDATA%\Overwatt\eco.lock`, `eco-recovery.json` (shared by the app and the CLI) |
+| CLI sessions | `./sessions` or `--out` |
+| Exported reports | Wherever the user saves them |
+
 ## Session format
 
 `samples.jsonl`: one JSON object per line.

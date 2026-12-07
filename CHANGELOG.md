@@ -17,11 +17,25 @@ All notable changes to this project are documented here. The format follows
   a recovery file applied on next launch, and `overwatt restore`.
 - Reports show the applied eco limit and an eco summary; eco sessions lead with measured draw.
 - The demo GPU reacts to eco mode, so the feature can be tried without NVIDIA hardware.
+- SECURITY.md for private vulnerability reports; disclaimer and trademark notices.
 
 ### Changed
-- The safety audit now allows exactly one state change (the power limit, only in `control.rs`) and
-  checks that every restore safeguard is present.
+- App sessions move to the app's local data folder, which the uninstaller removes on request; sessions
+  from earlier versions are migrated automatically. Reports are saved through a Save dialog.
 - The app header and footer always state whether Overwatt is only measuring or eco mode is active.
+- The live view says when the escape hotkey could not be registered.
+- Wording about anti-cheat no longer implies guarantees Overwatt cannot make.
+
+### Security
+- Only one module may change GPU state, only the power limit; the desktop app may not use NVML at all.
+  The safety audit enforces this and checks 11 restore safeguards.
+- Recovery only undoes Overwatt's own change: it matches the GPU by UUID, acts only if the limit is still
+  the one Overwatt applied, never exceeds the factory default, and skips sessions that are still running.
+- Eco mode steps aside if another program, a driver reset or the user changes the power limit.
+- Only one eco session can run at a time (operating-system lock shared by the app and the CLI).
+- The CLI no longer runs a PresentMon found in the current directory; only the one next to `overwatt.exe`.
+- PresentMon is verified against GitHub's published SHA-256 (and a pinned hash) before it is bundled.
+- The app's web view has only the minimal core permissions; files, dialogs, links and hotkeys go through Rust.
 
 ## [0.3.0] - 2026-12-07
 

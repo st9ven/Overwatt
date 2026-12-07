@@ -16,6 +16,7 @@ body:
     id: summary
     attributes:
       label: Contents of summary.json
+      description: It contains your GPU model, driver version, sensor statistics and the game's executable name. Nothing else.
       render: json
     validations:
       required: true

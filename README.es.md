@@ -56,6 +56,8 @@ La documentación técnica completa (arquitectura, CLI, modelo de ahorro, cómo 
 
 ## Licencia y créditos
 
+Overwatt se ofrece "tal cual", sin garantía de ningún tipo. NVIDIA, GeForce y RTX son marcas de NVIDIA Corporation; Intel es una marca de Intel Corporation. Overwatt es un proyecto independiente, sin relación con ninguna de las dos.
+
 Overwatt usa la [licencia MIT](LICENSE). Copyright (c) 2026 st9ven y los colaboradores de Overwatt.
 
 Las releases incluyen [PresentMon](https://github.com/GameTechDev/PresentMon) de Intel, bajo su licencia MIT, que se distribuye junto a él. Los componentes de terceros y sus licencias están en [ATTRIBUTION.md](ATTRIBUTION.md).
