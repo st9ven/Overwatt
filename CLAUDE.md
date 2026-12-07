@@ -1,6 +1,7 @@
 # Overwatt
 
-Read-only GPU efficiency analyser: Rust agent (`agent/`) + Python report (`report/`).
+Read-only GPU efficiency analyser: Rust workspace with the core library and CLI (`agent/`) and the
+Tauri desktop app (`app/`), plus a Python report generator (`report/`).
 See README.md for the product, CONTRIBUTING.md and docs/architecture.md for the code.
 
 ## Commits and attribution
@@ -14,8 +15,11 @@ See README.md for the product, CONTRIBUTING.md and docs/architecture.md for the 
 ## Working on the code
 
 - The project is English-first. `README.es.md` is a secondary translation: keep it in sync, but shorter is fine.
-- Before committing: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (in `agent/`),
+- Two paths, both first-class: the installer/app for everyone, the CLI and docs for developers. The README
+  speaks to developers; the easy path is added on top and never replaces the technical content.
+- Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`,
   `ruff check . && ruff format --check .`, `pytest` (in `report/` and `tools/`) and `python tools/safety_audit.py`.
 - Observe mode must stay strictly read-only. Never add code that changes GPU, driver, registry or system state
   without following every rule in SAFETY.md.
-- The report must stay a single offline HTML file built with the Python standard library only.
+- Reports stay single offline HTML files: Python stdlib only in `report/`, no dependencies in `app/ui/`.

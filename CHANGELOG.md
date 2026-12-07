@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+- **Desktop app** (Tauri 2) with a Windows installer: GPU status, target FPS picker, live session view,
+  results with charts, session history and one-click shareable HTML reports. Includes a 12-second demo.
+- PresentMon 2.6.0 (MIT, Intel) bundled in the installer and the CLI zip, with its license.
+- `overwatt-core` library shared by the CLI and the app, with a reusable crash-safe recorder.
+- Guided mode: running `overwatt` without arguments (or double-clicking it) asks for a target FPS
+  and keeps the window open at the end.
+- CI builds the installer on every push; the safety audit now covers the app as well.
+
+
 ### Changed
 - Windows release now bundles PresentMon 2.6.0 (MIT, Intel) with its license, so FPS works out of the box.
 - New logo and README layout; Spanish README is a secondary translation.

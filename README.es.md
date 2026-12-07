@@ -1,85 +1,56 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="overwatt" width="360">
+    <img src="assets/logo.svg" alt="overwatt" width="380">
   </picture>
-</p>
-
-<p align="center">
-  <b>Descubre cuánta energía gasta tu GPU en frames que nunca llegas a ver.</b><br>
-  Mide tu tarjeta gráfica mientras juegas y te dice cuántos vatios podrías ahorrar sin perder fluidez.<br>
-  Solo lectura, sin conexión y seguro por diseño.
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <b>Español</b>
 </p>
 
+<h3 align="center">Descubre cuánta energía gasta tu GPU en frames que nunca llegas a ver.</h3>
+
 <p align="center">
-  <img src="assets/demo.gif" alt="Overwatt grabando una sesión en la terminal y abriendo después su informe HTML" width="860">
+  Overwatt mide tu GPU NVIDIA mientras juegas y estima cuántos vatios ahorrarías con un límite de potencia<br>
+  más bajo manteniendo tus FPS objetivo. App de escritorio y CLI, núcleo en Rust, solo lectura.
+</p>
+
+<p align="center">
+  <img src="assets/app-demo.gif" alt="La app de Overwatt: eliges tus FPS objetivo, grabas una sesión y ves los resultados" width="860">
   <br>
-  <sub>Sesión simulada de una RTX 3060 Ti (<code>--demo</code>): el 35% de la energía mientras se jugaba se fue en frames por encima del objetivo.</sub>
+  <sub>La app con su demo integrada (datos simulados de una RTX 3060 Ti).</sub>
 </p>
 
 ---
 
-Tu GPU funciona a máxima potencia aunque el juego ya vaya muy por encima de la frecuencia de tu monitor. Una tarjeta dando 140 FPS en una pantalla de 60 Hz puede gastar **entre 60 y 70 W más de lo necesario**: más calor, más ruido y una factura de luz más alta, por frames que tu pantalla nunca muestra.
+## Instalación
 
-**Overwatt mide ese desperdicio.** Déjalo funcionando mientras juegas. Registra consumo, FPS, relojes y temperatura, y te dice cuántos vatios ahorrarías con un límite de potencia más bajo manteniendo tus FPS objetivo. Nunca cambia nada en tu PC.
+**App de escritorio (recomendada).** Descarga `Overwatt-X.Y.Z-Setup.exe` de la [última release](https://github.com/st9ven/Overwatt/releases/latest), instálala y abre Overwatt desde el menú Inicio. PresentMon viene incluido; no hace falta instalar nada más.
 
-```powershell
-.\overwatt.exe observe --target-fps 60
-```
+**Línea de comandos.** Descarga `overwatt-cli-vX.Y.Z-windows-x64.zip` de la misma release, o compílalo desde el código (ver el [README en inglés](README.md#build-from-source)).
 
-## Qué detecta
+> [!NOTE]
+> Necesitas Windows 10/11 y una GPU NVIDIA. Overwatt pide permisos de administrador al abrirse porque Windows solo entrega los eventos de frames de cada juego a procesos elevados. Mientras las releases no estén firmadas digitalmente, SmartScreen puede mostrar *"Windows protegió tu PC"*: pulsa **Más información → Ejecutar de todas formas**. Si quieres, comprueba la descarga con `SHA256SUMS.txt`.
 
-| | Hallazgo | Qué significa |
-|---|---|---|
-| ⚡ | **Potencia de sobra** | Tu GPU da más FPS que tu objetivo. Overwatt estima los vatios que ahorraría un límite de potencia con la misma fluidez. |
-| 💤 | **Consumo alto en reposo** | La tarjeta gasta más de 40 W en el escritorio en lugar de 15 a 25 W. Suele deberse a varios monitores, al modo "máximo rendimiento" del driver o a una app que mantiene la GPU despierta. |
-| 🌡️ | **Temperatura** | La GPU llega a 83 °C o más. Conviene revisar la ventilación y el polvo. |
-| 🧠 | **VRAM al límite** | La memoria de vídeo pasa del 90%, una causa habitual de tirones. |
+## Cómo se usa
 
-Cada sesión termina con un resumen en la terminal y un **informe HTML** completo: gráficas interactivas, modo claro y oscuro y los datos en bruto, en un solo archivo que funciona sin internet.
+1. Abre Overwatt y elige tus FPS objetivo (normalmente la frecuencia de tu monitor).
+2. Pulsa **Start session**, abre tu juego y juega de 5 a 10 minutos.
+3. Vuelve a Overwatt y pulsa **Stop & analyse**: verás cuántos vatios podrías ahorrar, gráficas de la sesión y avisos como un consumo alto en reposo.
 
-## Seguro por diseño
+Cada sesión se guarda en `Documentos\Overwatt\sessions`, y con **Save & share report** obtienes un informe HTML para compartir.
+
+## Seguridad
 
 > [!IMPORTANT]
-> Overwatt 0.1 **solo lee**. No cambia ningún ajuste de tu PC.
+> Overwatt solo lee. Nunca cambia límites de potencia, relojes, voltaje, ventiladores, drivers, el registro ni la BIOS, y no se conecta a internet.
 
-La versión 0.1 es estrictamente de **solo lectura**, y eso se comprueba automáticamente en cada commit:
-
-- Nunca cambia límites de potencia, relojes, voltaje, ventiladores, drivers, el registro ni la BIOS.
-- Nunca inyecta nada en los juegos: los FPS se leen del sistema de eventos de Windows, así que es compatible con los antitrampas.
-- Nunca se conecta a internet.
-
-Más detalles en [SAFETY.md](SAFETY.md).
-
-## Cómo empezar
-
-Necesitas Windows y una GPU NVIDIA.
-
-1. Descarga `overwatt-vX.Y.Z-windows-x64.zip` de [Releases](https://github.com/st9ven/Overwatt/releases/latest) y descomprímelo. Incluye [PresentMon](https://github.com/GameTechDev/PresentMon) para medir los FPS.
-2. En esa carpeta, haz clic derecho en un espacio vacío y elige **Abrir en Terminal**. Ábrela **como administrador** para medir FPS.
-3. Inicia una sesión, juega un rato y pulsa **Ctrl+C**:
-
-```powershell
-.\overwatt.exe info                       # tu GPU y sus límites de potencia
-.\overwatt.exe observe --target-fps 60    # grabar una sesión
-```
-
-4. Genera el informe con el paquete de Python de la misma release:
-
-```powershell
-pip install overwatt_report-0.1.0-py3-none-any.whl
-overwatt-report sessions --open
-```
-
-**¿No tienes una GPU NVIDIA?** Prueba todo con datos simulados: `overwatt observe --demo`.
+Una auditoría automática revisa el código en cada commit y falla si aparece cualquier llamada capaz de cambiar el estado del sistema. Los FPS se leen del sistema de eventos de Windows, sin inyectar nada en los juegos. Más detalles en [SAFETY.md](SAFETY.md).
 
 ## Más información
 
-La documentación completa (comparativa, preguntas frecuentes, hoja de ruta y cómo contribuir) está en el [README en inglés](README.md).
+La documentación técnica completa (arquitectura, CLI, modelo de ahorro, cómo compilar y cómo contribuir) está en el [README en inglés](README.md).
 
 ## Licencia
 

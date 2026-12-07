@@ -1,6 +1,7 @@
 # Architecture
 
-Overwatt is split in two components with a plain-file contract between them.
+Overwatt is a Rust workspace (core library, CLI, desktop app) plus a Python report generator,
+with a plain-file contract between them.
 
 ```mermaid
 flowchart LR
@@ -8,32 +9,44 @@ flowchart LR
         NVML["NVIDIA driver<br/>(NVML)"]
         ETW["Windows ETW<br/>(PresentMon)"]
     end
-    subgraph agent["overwatt.exe · Rust"]
+    subgraph core["overwatt-core · Rust library"]
         T[telemetry.rs<br/>read-only sensors]
         F[frames.rs<br/>FPS per app]
         A[analysis.rs<br/>savings model]
+        R[recorder.rs<br/>sampling loop]
     end
-    subgraph report["overwatt-report · Python"]
-        R[session.py] --> C[charts.py<br/>SVG] --> H[render.py<br/>HTML]
-    end
+    CLI["overwatt.exe<br/>CLI"]
+    APP["Overwatt desktop app<br/>Tauri 2 + HTML/JS"]
+    PY["overwatt-report<br/>Python"]
     NVML --> T
     ETW --> F
-    T --> A
-    F --> A
-    A -- "samples.jsonl<br/>summary.json" --> R
-    H --> OUT[(report.html)]
+    T --> R
+    F --> R
+    A --> R
+    R --> CLI
+    R --> APP
+    CLI -- "samples.jsonl<br/>summary.json" --> PY
+    APP --> OUT1[(in-app report<br/>+ exported HTML)]
+    PY --> OUT2[(report.html)]
 ```
 
-## Why two languages
+## Components
 
-| Component | Language | Reason |
+| Component | Technology | Role |
 |---|---|---|
-| Agent | Rust | Runs while you play, so it must be tiny and fast: a single ~1 MB `.exe` with no runtime that sleeps between samples (two per second by default). Memory safety without a garbage collector, and `unsafe` is banned in our code. |
-| Report | Python (stdlib only) | Analysis and charts change often and are easy to contribute to. No dependencies means nothing to install and nothing to audit. |
+| `agent/` (`overwatt-core` + CLI) | Rust | Telemetry, frame capture, savings model and the recording loop. A single ~1 MB executable with no runtime; `unsafe` is banned. |
+| `app/` | Tauri 2, HTML/CSS/JS | Desktop app for everyone: thin Rust commands over `overwatt-core` and a dependency-free UI. Ships as a Windows installer with PresentMon bundled as a resource. |
+| `report/` | Python (stdlib only) | HTML reports for CLI sessions; easy to script and extend. |
 
-The two only share files (`samples.jsonl`, `summary.json`). The Python test suite
-runs against a session produced by the real Rust agent, so any change to the
-format breaks CI immediately (contract test).
+The desktop app renders reports with `app/ui/report.js`, which also powers its exported
+standalone HTML. The Python test suite runs against a session produced by the real Rust
+agent, so any change to the session format breaks CI immediately (contract test).
+
+### Privileges
+
+The app's Windows manifest requests administrator rights (`requireAdministrator`), because
+PresentMon needs them to read graphics ETW events. The CLI inherits the rights of the terminal
+it runs in. Neither component uses those rights to change anything; see [SAFETY.md](../SAFETY.md).
 
 ## Savings model
 

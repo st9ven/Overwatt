@@ -14,7 +14,8 @@ in CI on every commit.
 | Never injects into games (no overlay, no DLL) | Frame rate comes from PresentMon, which listens to Windows' ETW events from outside the game. Safe with anti-cheat. |
 | No `unsafe` code in the agent | *Enforced* by the audit. |
 | No network access | Neither component makes network calls; the HTML report is fully offline. *Tested* in `report/tests`. |
-| Writes only inside its own `sessions/` folder | Single output path, chosen by the user. |
+| Writes only its own session files | `Documents\Overwatt\sessions` for the app, the folder you choose for the CLI. The app can delete only folders named `session-<number>` inside it. |
+| Administrator rights are used for reading only | The app requests them so PresentMon can read graphics events. The audit covers `app/` as well as `agent/`. |
 
 ## Planned active mode (v0.2+): rules it will have to follow
 
