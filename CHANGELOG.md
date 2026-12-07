@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-07
+
 ### Fixed
 - Loading screens and menus inside a game were counted as idle time, which could raise a false
   "high idle power" warning. Idle now means low load with no game presenting frames.
