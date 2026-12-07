@@ -228,6 +228,7 @@ Not yet. Telemetry sits behind the `GpuSource` trait, so a new backend is a well
 - [x] Desktop app with installer, history and shareable reports
 - [x] CLI with JSON sessions and an offline HTML report
 - [ ] **Adaptive mode**: hold the target FPS by lowering the power limit, under the rules in [SAFETY.md](SAFETY.md)
+- [ ] **Gameplay vs. menus**: report gameplay separately from menus and loading screens, which often render uncapped
 - [ ] **Hybrid advisor**: move light apps to the CPU's integrated graphics
 - [ ] AMD and Linux backends
 - [ ] Community dataset of FPS per watt by GPU and game

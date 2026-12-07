@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Loading screens and menus inside a game were counted as idle time, which could raise a false
+  "high idle power" warning. Idle now means low load with no game presenting frames.
+- Chart labels on the right edge ("Needed", "Driver min", "Measured") could overlap; they are now
+  spread apart automatically in the app, exported reports and `overwatt-report`.
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed
