@@ -13,7 +13,7 @@ env:
 
 jobs:
   safety-audit:
-    name: Safety audit (read-only guarantee)
+    name: Safety audit (state changes and restore safeguards)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
