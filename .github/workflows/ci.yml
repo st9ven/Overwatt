@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  safety-audit:
+    name: Safety audit (observe mode is read-only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/safety_audit.py
+      - run: pip install pytest && cd tools && pytest -q
+
+  agent:
+    name: Agent (Rust) · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-latest'
+        with:
+          name: overwatt-windows-x64
+          path: agent/target/release/overwatt.exe
+
+  report:
+    name: Report (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install ruff pytest
+      - run: ruff check . && ruff format --check .
+      - run: pip install -e report && cd report && pytest -q
+
+  end-to-end:
+    name: End-to-end (agent → report)
+    needs: [agent, report]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo run --release --manifest-path agent/Cargo.toml -- observe --demo --out sessions
+      - run: pip install ./report && overwatt-report sessions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-report
+          path: sessions/*/report.html
