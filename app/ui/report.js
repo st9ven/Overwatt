@@ -148,6 +148,17 @@
     return fig;
   }
 
+  /* A specific title per finding code; the severity label is the fallback. */
+  const TITLES = {
+    "power-headroom": "Power headroom",
+    "uncapped-fps": "Uncapped frame rate",
+    "high-idle-power": "High idle power",
+    "no-headroom": "Already efficient",
+    "no-fps-data": "No frame-rate data",
+    hot: "High temperature",
+    "vram-pressure": "VRAM pressure",
+  };
+
   const STATUS = {
     opportunity: ["good", "↓", "Saving opportunity"],
     warning: ["warn", "!", "Worth checking"],
@@ -208,7 +219,8 @@
     const findings = s.findings || [];
     if (!findings.length) root.append(el("p", { class: "ow-muted", text: "Nothing unusual was detected." }));
     else root.append(el("ul", { class: "ow-findings" }, findings.map((f) => {
-      const [cls, icon, label] = STATUS[f.severity] || STATUS.info;
+      const [cls, icon, fallback] = STATUS[f.severity] || STATUS.info;
+      const label = TITLES[f.code] || fallback;
       return el("li", { class: "ow-finding" }, el("span", { class: `ow-icon ${cls}`, "aria-hidden": "true", text: icon }),
         el("div", {}, el("b", { text: label }), el("span", { text: f.message })));
     })));

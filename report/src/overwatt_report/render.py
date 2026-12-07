@@ -10,6 +10,16 @@ from . import __version__
 from .charts import Chart, RefLine, Series, render
 from .session import Session
 
+TITLES = {
+    "power-headroom": "Power headroom",
+    "uncapped-fps": "Uncapped frame rate",
+    "high-idle-power": "High idle power",
+    "no-headroom": "Already efficient",
+    "no-fps-data": "No frame-rate data",
+    "hot": "High temperature",
+    "vram-pressure": "VRAM pressure",
+}
+
 STATUS = {
     "opportunity": ("good", "↓", "Saving opportunity"),
     "warning": ("warning", "!", "Worth checking"),
@@ -157,7 +167,8 @@ def _findings(items: list[dict[str, Any]]) -> str:
         return '<p class="muted">Nothing unusual was detected.</p>'
     rows = []
     for f in items:
-        css, icon, label = STATUS.get(f.get("severity", "info"), STATUS["info"])
+        css, icon, fallback = STATUS.get(f.get("severity", "info"), STATUS["info"])
+        label = TITLES.get(str(f.get("code", "")), fallback)
         rows.append(
             f'<li class="finding"><span class="icon {css}" style="--c:var(--{css})" aria-hidden="true">'
             f"{icon}</span><div><b>{label}</b>{escape(str(f.get('message', '')))}</div></li>"
