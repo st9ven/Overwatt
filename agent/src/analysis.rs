@@ -105,9 +105,11 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         .filter(|(_, p)| *p > 0.0)
         .map(|(s, p)| 100.0 * s / p);
 
+    // Idle means the desktop: low load *and* no game presenting frames. Loading
+    // screens and menus inside a game also have low load but are not idle.
     let idle: Vec<f64> = samples
         .iter()
-        .filter(|s| s.gpu_util_pct.is_some_and(|u| u < IDLE_UTIL_PCT))
+        .filter(|s| s.gpu_util_pct.is_some_and(|u| u < IDLE_UTIL_PCT) && s.fps.is_none())
         .filter_map(|s| s.power_w)
         .collect();
     let idle_count = idle.len();
@@ -274,6 +276,26 @@ mod tests {
             .collect();
         let s = summarize(gpu(), &samples, 165.0);
         assert_eq!(s.est_savings_w, Some(0.0));
+    }
+
+    /// Regression: loading screens inside a game (low load, high power, a game
+    /// presenting frames) were counted as idle and raised a false warning.
+    #[test]
+    fn low_load_inside_a_game_is_not_idle() {
+        let mut samples: Vec<Sample> = (0..20)
+            .map(|t| Sample { t: t as f64, power_w: Some(19.0), gpu_util_pct: Some(3), ..Default::default() })
+            .collect();
+        samples.extend((20..60).map(|t| Sample {
+            t: t as f64,
+            power_w: Some(90.0),
+            gpu_util_pct: Some(5),
+            fps: Some(300.0),
+            app: Some("Minecraft.Windows.exe".into()),
+            ..Default::default()
+        }));
+        let s = summarize(gpu(), &samples, 165.0);
+        assert_eq!(s.idle_median_power_w, Some(19.0));
+        assert!(!s.findings.iter().any(|f| f.code == "high-idle-power"));
     }
 
     #[test]
