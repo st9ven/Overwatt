@@ -1,7 +1,7 @@
 //! Frame-rate measurement through Intel PresentMon.
 //!
 //! PresentMon reads Windows' ETW events, so nothing is injected into the game
-//! process (no overlay, no DLL). That keeps Overwatt invisible to anti-cheat.
+//! process (no overlay, no DLL): Overwatt never touches the game process.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};

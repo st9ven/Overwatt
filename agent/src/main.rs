@@ -47,7 +47,7 @@ enum Command {
         /// Stop after this many seconds (0 = until Ctrl+C).
         #[arg(long, default_value_t = 0)]
         duration: u64,
-        /// Path to PresentMon.exe (auto-detected next to overwatt.exe if omitted).
+        /// Path to PresentMon.exe (default: the one next to overwatt.exe).
         #[arg(long)]
         presentmon: Option<PathBuf>,
         /// Folder where session data is written.
@@ -219,12 +219,14 @@ fn state_dir() -> PathBuf {
     overwatt_core::control::state_dir()
 }
 
+/// PresentMon is looked for next to `overwatt.exe` only, never in the current
+/// directory: an elevated terminal opened in a folder such as Downloads must not
+/// run a stray `PresentMon.exe` found there. `--presentmon` sets it explicitly.
 fn find_presentmon() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    let dirs = [Some(PathBuf::from(".")), exe_dir];
-    overwatt_core::find_presentmon(dirs.iter().flatten().map(PathBuf::as_path))
+        .and_then(|p| p.parent().map(Path::to_path_buf))?;
+    overwatt_core::find_presentmon([exe_dir.as_path()])
 }
 
 fn observe(o: ObserveOpts) -> Result<(), String> {
