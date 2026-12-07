@@ -37,10 +37,16 @@ impl NvmlSource {
 
 impl GpuSource for NvmlSource {
     fn info(&self) -> GpuInfo {
-        let dev = self
-            .nvml
-            .device_by_index(self.index)
-            .expect("device vanished");
+        let Ok(dev) = self.nvml.device_by_index(self.index) else {
+            return GpuInfo {
+                name: "NVIDIA GPU (not responding)".into(),
+                driver: self.nvml.sys_driver_version().unwrap_or_default(),
+                min_power_limit_w: 0.0,
+                max_power_limit_w: 0.0,
+                default_power_limit_w: 0.0,
+                enforced_power_limit_w: 0.0,
+            };
+        };
         let constraints = dev.power_management_limit_constraints().ok();
         GpuInfo {
             name: dev.name().unwrap_or_else(|_| "Unknown NVIDIA GPU".into()),

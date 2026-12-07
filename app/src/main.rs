@@ -81,7 +81,10 @@ fn find_bundled_presentmon(app: &AppHandle) -> Option<PathBuf> {
 
 #[tauri::command]
 fn status(app: AppHandle, state: State<AppState>) -> Status {
-    let mut probe = state.probe.lock().expect("state poisoned");
+    let mut probe = state
+        .probe
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (gpu, error) = match probe.as_ref() {
         Some(src) => (Some(src.info()), None),
         None => match NvmlSource::new(0) {

@@ -28,12 +28,16 @@ const HOT_TEMP_C: f64 = 83.0;
 
 /// Power cap that would still deliver `target_fps`, clamped to driver limits.
 pub fn required_power_w(gpu: &GpuInfo, power_w: f64, fps: f64, target_fps: f64) -> f64 {
-    if fps <= target_fps || fps <= 0.0 {
+    // Nothing to save when the frame rate is already at or below the target, or
+    // when the card already draws less than the lowest limit the driver accepts
+    // (light games often do): a power limit could not go any lower.
+    if !(fps > target_fps && power_w > gpu.min_power_limit_w) || !power_w.is_finite() {
         return power_w;
     }
     let p_static = (gpu.default_power_limit_w * STATIC_FRACTION).min(power_w);
     let needed = p_static + (power_w - p_static) * (target_fps / fps) * (1.0 + SAFETY_MARGIN);
-    needed.clamp(gpu.min_power_limit_w, power_w)
+    // Not `clamp`: it panics when its bounds are inverted. Here min < power_w is guaranteed above.
+    needed.max(gpu.min_power_limit_w).min(power_w)
 }
 
 /// Per-sample version of [`required_power_w`], used for the report's chart.
@@ -230,6 +234,46 @@ mod tests {
     #[test]
     fn no_savings_when_below_target() {
         assert_eq!(required_power_w(&gpu(), 200.0, 55.0, 60.0), 200.0);
+    }
+
+    /// Regression: a light game (19 W at 165 FPS on a card whose minimum limit is 100 W)
+    /// used to panic inside `f64::clamp` and crash the recording thread.
+    #[test]
+    fn power_below_driver_minimum_does_not_panic() {
+        assert_eq!(required_power_w(&gpu(), 19.0, 166.0, 165.0), 19.0);
+        assert_eq!(required_power_w(&gpu(), 19.0, 500.0, 60.0), 19.0);
+    }
+
+    #[test]
+    fn never_panics_and_stays_in_range() {
+        let g = gpu();
+        for p in [0.0, 1.0, 19.0, 99.9, 100.0, 100.1, 150.0, 225.0, 400.0] {
+            for f in [0.0, 1.0, 30.0, 59.9, 60.0, 60.1, 144.0, 500.0, 5000.0] {
+                for t in [10.0, 60.0, 165.0, 1000.0] {
+                    let r = required_power_w(&g, p, f, t);
+                    assert!(
+                        r.is_finite() && r >= 0.0 && r <= p.max(0.0),
+                        "p={p} f={f} t={t} r={r}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn light_game_session_summarizes_without_savings() {
+        let samples: Vec<Sample> = (0..60)
+            .map(|t| Sample {
+                t: t as f64,
+                power_w: Some(19.0),
+                gpu_util_pct: Some(30),
+                fps: Some(165.0),
+                app: Some("Minecraft.Windows.exe".into()),
+                ..Default::default()
+            })
+            .collect();
+        let s = summarize(gpu(), &samples, 165.0);
+        assert_eq!(s.est_savings_w, Some(0.0));
     }
 
     #[test]

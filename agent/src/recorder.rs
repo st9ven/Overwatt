@@ -172,9 +172,12 @@ impl Recorder {
 
     /// Wait until the session ends by itself or through [`Recorder::stop_flag`].
     pub fn wait(self) -> Result<SessionResult, String> {
-        self.handle
-            .join()
-            .map_err(|_| "recording thread crashed".to_string())?
+        self.handle.join().map_err(|_| {
+            "The recording stopped because of an internal error. The samples recorded so far \
+             are kept in the session folder; please report this at \
+             https://github.com/st9ven/Overwatt/issues"
+                .to_string()
+        })?
     }
 
     /// Stop the session and return its result.
