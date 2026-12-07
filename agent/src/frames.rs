@@ -11,8 +11,59 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Processes that present frames but are never "the game".
-const IGNORED_APPS: &[&str] = &["dwm.exe", "<error>", "<unknown>"];
+/// Processes that present frames but are never "the game": the compositor,
+/// Overwatt's own window (WebView2), browsers, launchers and chat apps.
+const IGNORED_APPS: &[&str] = &[
+    "dwm.exe",
+    "<error>",
+    "<unknown>",
+    "msedgewebview2.exe",
+    "msedge.exe",
+    "chrome.exe",
+    "firefox.exe",
+    "opera.exe",
+    "brave.exe",
+    "discord.exe",
+    "steamwebhelper.exe",
+    "explorer.exe",
+    "spotify.exe",
+    "code.exe",
+    "nvidia overlay.exe",
+    "nvcontainer.exe",
+    "epicgameslauncher.exe",
+    "epicwebhelper.exe",
+    "obs64.exe",
+    "claude.exe",
+    "ms-teams.exe",
+    "teams.exe",
+    "slack.exe",
+    "whatsapp.exe",
+    "telegram.exe",
+    "notion.exe",
+    "figma.exe",
+    "m365copilot.exe",
+    "copilot.exe",
+    "steam.exe",
+    "battle.net.exe",
+    "riotclientux.exe",
+    "riotclientservices.exe",
+    "eadesktop.exe",
+    "ubisoftconnect.exe",
+    "gog galaxy.exe",
+    "galaxyclient.exe",
+    "applicationframehost.exe",
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe",
+    "textinputhost.exe",
+    "nvidia app.exe",
+];
+
+/// True for processes whose frames must never be counted as the game's.
+fn is_ignored(app: &str) -> bool {
+    let app = app.to_lowercase();
+    IGNORED_APPS.contains(&app.as_str()) || app.starts_with("overwatt")
+}
 /// Column names used by PresentMon 1.x and 2.x for the frame interval.
 const FRAMETIME_COLUMNS: &[&str] = &["MsBetweenPresents", "FrameTime", "MsBetweenDisplayChange"];
 
@@ -68,7 +119,7 @@ impl FrameTracker {
         self.frames.retain(|_, q| !q.is_empty());
         self.frames
             .iter()
-            .filter(|(app, _)| !IGNORED_APPS.contains(&app.to_lowercase().as_str()))
+            .filter(|(app, _)| !is_ignored(app))
             .max_by_key(|(_, q)| q.len())
             .and_then(|(app, q)| {
                 let total_ms: f64 = q.iter().map(|(_, ms)| ms).sum();
@@ -168,6 +219,27 @@ mod tests {
         assert!(p.feed("game.exe,NA").is_none());
         assert!(p.feed("game.exe,-1").is_none());
         assert!(p.feed("game.exe").is_none());
+    }
+
+    #[test]
+    fn own_window_and_browsers_are_never_the_game() {
+        let mut t = FrameTracker::default();
+        let now = Instant::now();
+        for app in [
+            "msedgewebview2.exe",
+            "Overwatt.exe",
+            "chrome.exe",
+            "Discord.exe",
+        ] {
+            for _ in 0..165 {
+                t.push(app.into(), 1000.0 / 165.0, now);
+            }
+        }
+        assert!(t.current(now).is_none());
+        for _ in 0..90 {
+            t.push("Minecraft.Windows.exe".into(), 1000.0 / 90.0, now);
+        }
+        assert_eq!(t.current(now).unwrap().0, "Minecraft.Windows.exe");
     }
 
     #[test]
