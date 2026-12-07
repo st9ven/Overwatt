@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overwatt</title>
+  <link rel="stylesheet" href="report.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="54" fill="#16241B"/><path d="M66 20 L36 66 H57 L50 100 L84 50 H62 L69 20 Z" fill="#22C55E"/></svg>
+      <span>overwatt</span>
+    </div>
+    <nav>
+      <button class="tab active" data-nav="home">Session</button>
+      <button class="tab" data-nav="history">History</button>
+    </nav>
+    <span class="badge" title="Overwatt never changes any GPU, driver or system setting.">Read-only</span>
+  </header>
+
+  <main>
+    <!-- Home -->
+    <section id="view-home" class="view active">
+      <div class="home-grid">
+        <div class="card gpu-card">
+          <div class="eyebrow">Your graphics card</div>
+          <h2 id="gpu-name">Looking for your GPU…</h2>
+          <p id="gpu-meta" class="muted"></p>
+          <div class="idle" id="idle">
+            <div><div class="k">Power now</div><div class="v" id="idle-power">–</div></div>
+            <div><div class="k">Temperature</div><div class="v" id="idle-temp">–</div></div>
+            <div><div class="k">GPU load</div><div class="v" id="idle-util">–</div></div>
+          </div>
+          <p id="gpu-error" class="callout warn" hidden></p>
+          <p id="pm-missing" class="callout" hidden>Frame-rate measurement is unavailable: PresentMon was not found next to the app. Power and temperature still work.</p>
+          <div class="how">
+            <div class="eyebrow">How it works</div>
+            <ol class="steps">
+              <li><span><b>Start</b> a session here</span></li>
+              <li><span><b>Play</b> for 5 to 10 minutes</span></li>
+              <li><span><b>Stop</b> and see how many watts you could save</span></li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card start-card">
+          <div class="eyebrow">New session</div>
+          <h2>How smooth is smooth enough?</h2>
+          <p class="muted">Pick the frame rate you want, usually your monitor's refresh rate. Overwatt works out how much power anything above it costs you.</p>
+          <div class="chips" id="fps-chips" role="radiogroup" aria-label="Target frame rate"></div>
+          <button class="primary" id="btn-start">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            Start session
+          </button>
+          <p class="hint">Press start, then launch your game and play as usual. Come back and press stop when you are done.</p>
+          <button class="link" id="btn-demo">No NVIDIA GPU? Try a 12-second demo</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live session -->
+    <section id="view-live" class="view">
+      <div class="live-head">
+        <div>
+          <div class="eyebrow"><span class="rec"></span><span id="live-label">Recording</span></div>
+          <h2 id="live-timer">00:00</h2>
+          <p class="muted" id="live-sub">Play as usual. Overwatt is only reading sensors.</p>
+        </div>
+        <button class="primary stop" id="btn-stop">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          Stop &amp; analyse
+        </button>
+      </div>
+      <div class="live-tiles">
+        <div class="card live-tile"><div class="k">Power</div><div class="v"><span id="l-power">–</span><small>W</small></div></div>
+        <div class="card live-tile"><div class="k">Frame rate</div><div class="v"><span id="l-fps">–</span><small>FPS</small></div><div class="sub" id="l-app">waiting for a game…</div></div>
+        <div class="card live-tile"><div class="k">GPU load</div><div class="v"><span id="l-util">–</span><small>%</small></div></div>
+        <div class="card live-tile"><div class="k">Temperature</div><div class="v"><span id="l-temp">–</span><small>°C</small></div></div>
+      </div>
+      <div class="card spark-card">
+        <div class="spark-head"><span>Power, last 2 minutes</span><span class="muted" id="l-needed"></span></div>
+        <svg id="spark" viewBox="0 0 600 120" preserveAspectRatio="none" aria-label="Live power chart">
+          <path id="spark-area" class="spark-area"/>
+          <path id="spark-line" class="spark-line"/>
+          <path id="spark-need" class="spark-need"/>
+        </svg>
+      </div>
+      <div id="live-warnings"></div>
+    </section>
+
+    <!-- Results -->
+    <section id="view-results" class="view">
+      <div class="results-bar">
+        <div>
+          <div class="eyebrow" id="res-when">Session</div>
+          <h2>Your results</h2>
+        </div>
+        <div class="actions">
+          <button class="ghost" id="btn-export">Save &amp; share report</button>
+          <button class="primary small" id="btn-new">New session</button>
+        </div>
+      </div>
+      <div id="report"></div>
+    </section>
+
+    <!-- History -->
+    <section id="view-history" class="view">
+      <div class="results-bar">
+        <div>
+          <div class="eyebrow">History</div>
+          <h2>Past sessions</h2>
+        </div>
+        <div class="actions"><button class="ghost" id="btn-folder">Open folder</button></div>
+      </div>
+      <div id="history-list" class="history"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <footer class="foot"><span id="version"></span> · Read-only: Overwatt never changes your GPU, drivers or system.</footer>
+
+  <script src="report.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

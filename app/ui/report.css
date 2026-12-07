@@ -1,0 +1,96 @@
+/* Overwatt report styles: shared by the app and exported reports. */
+.ow-report {
+  --ow-surface: #121815;
+  --ow-surface-2: #18201b;
+  --ow-text: #e8eeea;
+  --ow-text-2: #8f9b94;
+  --ow-border: rgba(255, 255, 255, 0.08);
+  --ow-grid: #26302a;
+  --ow-axis: #46524a;
+  --ow-s1: #3b8ff0;
+  --ow-s2: #f47a3a;
+  --ow-good: #22c55e;
+  --ow-good-text: #4ade80;
+  --ow-warn: #fbb315;
+  --ow-info: #8f9b94;
+  color: var(--ow-text);
+  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  .ow-page .ow-report {
+    --ow-surface: #ffffff;
+    --ow-surface-2: #f6f8f7;
+    --ow-text: #18201b;
+    --ow-text-2: #5d6862;
+    --ow-border: rgba(10, 20, 15, 0.1);
+    --ow-grid: #e6ebe8;
+    --ow-axis: #b9c2bd;
+    --ow-s1: #257de0;
+    --ow-s2: #e8692a;
+    --ow-good-text: #12803a;
+  }
+}
+.ow-report h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; letter-spacing: 0.01em; }
+.ow-muted, .ow-note, .ow-foot { color: var(--ow-text-2); }
+.ow-note { font-size: 12px; margin: -4px 0 14px 4px; }
+.ow-foot { font-size: 12px; margin-top: 24px; border-top: 1px solid var(--ow-border); padding-top: 14px; }
+.ow-demo { border: 1px dashed var(--ow-axis); border-radius: 12px; padding: 10px 14px; color: var(--ow-text-2); margin: 0 0 14px; }
+
+.ow-hero {
+  display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: center;
+  background: radial-gradient(600px 200px at 0% 50%, rgba(34, 197, 94, 0.14), transparent 70%), var(--ow-surface);
+  border: 1px solid var(--ow-border); border-radius: 16px; padding: 22px 26px;
+}
+.ow-hero p { margin: 0; font-size: 15px; }
+.ow-big { font-size: 56px; font-weight: 700; line-height: 1; color: var(--ow-good-text); letter-spacing: -0.02em; }
+.ow-big.muted { color: var(--ow-text-2); }
+
+.ow-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.ow-tile { background: var(--ow-surface); border: 1px solid var(--ow-border); border-radius: 12px; padding: 12px 16px; }
+.ow-k { font-size: 11px; color: var(--ow-text-2); text-transform: uppercase; letter-spacing: 0.06em; }
+.ow-v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+.ow-v small { font-size: 12px; font-weight: 400; color: var(--ow-text-2); }
+
+.ow-findings { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ow-finding {
+  display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start;
+  background: var(--ow-surface); border: 1px solid var(--ow-border); border-radius: 12px; padding: 12px 16px;
+}
+.ow-finding b { display: block; font-size: 12px; }
+.ow-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; }
+.ow-icon.good { background: var(--ow-good); }
+.ow-icon.warn { background: var(--ow-warn); color: #0b0b0b; }
+.ow-icon.info { background: var(--ow-info); }
+
+.ow-chart { background: var(--ow-surface); border: 1px solid var(--ow-border); border-radius: 12px; padding: 14px 14px 6px; margin: 0 0 10px; }
+.ow-chart figcaption { font-weight: 600; }
+.ow-unit { font-weight: 400; color: var(--ow-text-2); }
+.ow-legend { list-style: none; display: flex; gap: 16px; padding: 0; margin: 4px 0 0; font-size: 12px; color: var(--ow-text-2); }
+.ow-swatch { display: inline-block; width: 16px; border-top: 2px solid var(--c); vertical-align: middle; margin-right: 6px; }
+.ow-swatch.dashed { border-top-style: dashed; }
+.ow-plot { position: relative; }
+.ow-plot svg { width: 100%; height: auto; display: block; overflow: visible; }
+.ow-grid { stroke: var(--ow-grid); stroke-width: 1; }
+.ow-tick { fill: var(--ow-text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ow-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ow-direct, .ow-ref-label { fill: var(--ow-text-2); font-size: 12px; }
+.ow-ref { stroke: var(--ow-axis); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.ow-cross { stroke: var(--ow-axis); opacity: 0; pointer-events: none; }
+.ow-hit { fill: transparent; cursor: crosshair; }
+.ow-tip {
+  position: absolute; top: 6px; pointer-events: none; white-space: nowrap; font-size: 12px;
+  background: var(--ow-surface-2); border: 1px solid var(--ow-border); border-radius: 8px; padding: 6px 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums;
+}
+.ow-tip-row { display: flex; gap: 6px; align-items: center; }
+.ow-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.ow-tip[hidden] { display: none; }
+
+/* Standalone exported page */
+.ow-page { margin: 0; background: #0b0f0d; color: #e8eeea; min-height: 100vh; padding: 36px 20px; }
+@media (prefers-color-scheme: light) { .ow-page { background: #f4f6f5; color: #18201b; } }
+.ow-page main { max-width: 880px; margin: 0 auto; }
+.ow-page header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; gap: 12px; flex-wrap: wrap; }
+.ow-page header h1 { font: 700 24px "Segoe UI", system-ui, sans-serif; margin: 0; color: inherit; }
+.ow-page .ow-badge { font: 12px "Segoe UI", system-ui, sans-serif; border-radius: 999px; padding: 4px 10px; border: 1px solid rgba(127, 127, 127, 0.35); }
+@media (max-width: 640px) { .ow-tiles { grid-template-columns: repeat(2, 1fr); } .ow-hero { grid-template-columns: 1fr; } }

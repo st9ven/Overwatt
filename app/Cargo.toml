@@ -1,0 +1,21 @@
+[package]
+name = "overwatt-app"
+version = "0.2.0"
+edition = "2024"
+description = "Overwatt desktop app: find the watts your GPU wastes on frames you never see."
+license = "MIT"
+authors = ["st9ven"]
+
+[[bin]]
+name = "overwatt-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+overwatt-agent = { path = "../agent" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"

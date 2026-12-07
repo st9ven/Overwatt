@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Overwatt",
+  "version": "0.2.0",
+  "identifier": "io.github.st9ven.overwatt",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Overwatt",
+        "width": 1080,
+        "height": 760,
+        "minWidth": 820,
+        "minHeight": 600,
+        "center": true,
+        "backgroundColor": "#0B0F0D"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "st9ven",
+    "homepage": "https://github.com/st9ven/Overwatt",
+    "category": "Utility",
+    "shortDescription": "Find the watts your GPU wastes on frames you never see.",
+    "longDescription": "Overwatt measures your NVIDIA GPU while you play and estimates how many watts a lower power limit would save at your target frame rate. It is read-only and never changes any setting.",
+    "copyright": "© 2026 st9ven. MIT License.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/": "resources/"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "perMachine",
+        "displayLanguageSelector": false,
+        "languages": ["English", "Spanish"]
+      }
+    }
+  }
+}
