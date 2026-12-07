@@ -4,6 +4,7 @@
 //! changes any GPU, driver or system setting.
 
 use clap::{Parser, Subcommand};
+use overwatt_core::control::{NvmlPowerControl, PowerControl, spawn_watchdog};
 use overwatt_core::model::{Sample, Severity, Summary};
 use overwatt_core::recorder::{Recorder, RecorderConfig};
 use overwatt_core::telemetry::{DemoSource, GpuSource, NvmlSource};
@@ -55,7 +56,16 @@ enum Command {
         /// Use a simulated RTX 3060 Ti session (works on any machine).
         #[arg(long)]
         demo: bool,
+        /// Eco mode: lower the GPU power limit while the game runs above the target,
+        /// and restore it when the session ends. Needs administrator rights.
+        #[arg(long)]
+        eco: bool,
     },
+    /// Restore a power limit left lowered by an eco session that did not end cleanly.
+    Restore,
+    /// Internal: guards an eco session and restores the power limit if Overwatt dies.
+    #[command(name = "__watchdog", hide = true)]
+    Watchdog,
 }
 
 fn main() {
@@ -107,6 +117,10 @@ fn guided() {
         let target_fps = parse_target_fps(&ask(
             "Target FPS, usually your monitor's refresh rate [60]: ",
         ));
+        let eco = ask(
+            "Eco mode lowers the power limit while you play and restores it at the end. Enable it? [y/N]: ",
+        )
+        .eq_ignore_ascii_case("y");
         println!("\nStart your game and play as usual.");
         println!("When you are done, come back to this window and press Ctrl+C.\n");
         observe(ObserveOpts {
@@ -117,6 +131,7 @@ fn guided() {
             presentmon: None,
             out: PathBuf::from("sessions"),
             demo: false,
+            eco,
         })
     })();
     if let Err(e) = result {
@@ -164,6 +179,7 @@ fn run(command: Command) -> Result<(), String> {
             presentmon,
             out,
             demo,
+            eco,
         } => observe(ObserveOpts {
             gpu,
             target_fps,
@@ -172,7 +188,19 @@ fn run(command: Command) -> Result<(), String> {
             presentmon,
             out,
             demo,
+            eco,
         }),
+        Command::Restore => match overwatt_core::control::recover(&state_dir())? {
+            Some(w) => {
+                println!("Power limit restored to {w:.0} W.");
+                Ok(())
+            }
+            None => {
+                println!("Nothing to restore: no eco session left the power limit lowered.");
+                Ok(())
+            }
+        },
+        Command::Watchdog => overwatt_core::control::run_watchdog(&state_dir()).map(|_| ()),
     }
 }
 
@@ -184,6 +212,11 @@ struct ObserveOpts {
     presentmon: Option<PathBuf>,
     out: PathBuf,
     demo: bool,
+    eco: bool,
+}
+
+fn state_dir() -> PathBuf {
+    overwatt_core::control::state_dir()
 }
 
 fn find_presentmon() -> Option<PathBuf> {
@@ -195,7 +228,32 @@ fn find_presentmon() -> Option<PathBuf> {
 }
 
 fn observe(o: ObserveOpts) -> Result<(), String> {
-    let source = open_source(o.demo, o.gpu)?;
+    // A previous eco session that did not end cleanly is undone before anything else.
+    if !o.demo
+        && let Ok(Some(w)) = overwatt_core::control::recover(&state_dir())
+    {
+        println!("Restored a power limit left by an earlier session ({w:.0} W).");
+    }
+    let (source, eco): (Box<dyn GpuSource + Send>, Option<Box<dyn PowerControl>>) =
+        match (o.demo, o.eco) {
+            (true, true) => {
+                let (src, ctl) = DemoSource::with_eco();
+                (Box::new(src), Some(Box::new(ctl)))
+            }
+            (_, false) => (open_source(o.demo, o.gpu)?, None),
+            (false, true) => (
+                open_source(false, o.gpu)?,
+                Some(Box::new(NvmlPowerControl::new(o.gpu, state_dir())?)),
+            ),
+        };
+    // Real eco sessions are guarded by a watchdog process (see control.rs).
+    let watchdog = match (&eco, o.demo) {
+        (Some(_), false) => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            Some(spawn_watchdog(&exe, &["__watchdog"])?)
+        }
+        _ => None,
+    };
     let info = source.info();
     let presentmon = if o.demo {
         None
@@ -220,21 +278,31 @@ fn observe(o: ObserveOpts) -> Result<(), String> {
         simulated_tick: o.demo.then(|| Duration::from_millis(15)),
     };
 
+    let mode = if eco.is_some() {
+        "eco mode: power limit lowered only while above target, restored at the end"
+    } else {
+        "observe-only, nothing is changed"
+    };
     println!(
-        "Overwatt {} | {} | target {:.0} FPS | observe-only, nothing is changed",
+        "Overwatt {} | {} | target {:.0} FPS | {mode}",
         env!("CARGO_PKG_VERSION"),
         info.name,
         o.target_fps
     );
     println!("Recording to {} (Ctrl+C to stop)\n", o.out.display());
 
-    let recorder = Recorder::start(source, cfg, print_live)?;
+    let recorder = Recorder::start(source, cfg, eco, print_live)?;
     for w in recorder.live().warnings {
         eprintln!("warning: {w}");
     }
     let stop = recorder.stop_flag();
     ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst)).map_err(|e| e.to_string())?;
-    let result = recorder.wait()?;
+    let result = recorder.wait();
+    // The recorder has restored the limit by now; let the watchdog exit cleanly.
+    if let Some(w) = watchdog {
+        w.finish();
+    }
+    let result = result?;
     println!();
     print_summary(&result.summary);
     println!("\nSession saved in {}", result.dir.display());
