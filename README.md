@@ -12,15 +12,15 @@
 <h3 align="center">Find the watts your GPU wastes on frames you never see.</h3>
 
 <p align="center">
-  Overwatt measures an NVIDIA GPU during real gameplay and estimates how much power a lower limit<br>
-  would save at your target frame rate. Desktop app and CLI, Rust core, strictly read-only.
+  Overwatt measures an NVIDIA GPU during real gameplay, shows how much power goes into frames above your<br>
+  target, and can trim it automatically with eco mode. Desktop app and CLI, Rust core, safety-audited.
 </p>
 
 <p align="center">
   <a href="https://github.com/st9ven/Overwatt/releases/latest"><img src="https://img.shields.io/github/v/release/st9ven/Overwatt?style=flat-square&color=22C55E&label=release" alt="Release"></a>
   <a href="https://github.com/st9ven/Overwatt/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/st9ven/Overwatt/ci.yml?style=flat-square&label=CI" alt="CI"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20·%20NVIDIA-16241B?style=flat-square" alt="Windows · NVIDIA">
-  <img src="https://img.shields.io/badge/mode-read--only-22C55E?style=flat-square" alt="Read-only">
+  <img src="https://img.shields.io/badge/safety-audited%20in%20CI-22C55E?style=flat-square" alt="Safety audited in CI">
   <img src="https://img.shields.io/badge/license-MIT-16241B?style=flat-square" alt="MIT">
   <a href="https://github.com/st9ven/Overwatt/stargazers"><img src="https://img.shields.io/github/stars/st9ven/Overwatt?style=flat-square&color=16241B" alt="Stars"></a>
 </p>
@@ -59,8 +59,11 @@ GPUs boost as high as their power limit allows. If the monitor shows 60 frames p
 
 Nothing in the driver quantifies that waste. Overwatt does: it samples the board during a real session, compares the frame rate you get with the one you need, and models the lowest power limit that would still hold it. The output is a number, *watts you could save at the same smoothness*, plus diagnostics such as abnormal idle draw.
 
+With **eco mode** on, Overwatt acts on it: it lowers the power limit while the game runs well above your target, gives full power back the moment FPS drops, and restores the original limit when the session ends, even if it crashes.
+
 ## Features
 
+- **Eco mode (opt-in).** Holds your target FPS on less power by trimming the power limit in real time. Lower-only, performance-first, restored on exit, crash or reboot, with a global escape hotkey. See [Safety](#safety).
 - **Savings model.** Per-sample estimate of the power needed for a target FPS, bounded by the driver's real limits. Reported as watts, percent and kWh per year.
 - **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game process, so anti-cheat is not involved.
 - **Uncapped stretches.** Finds the parts of a session where the frame rate ran far above your target (often menus and loading screens) and what they cost in watts. Game-agnostic: it uses only measured FPS, power and your target.
@@ -68,7 +71,7 @@ Nothing in the driver quantifies that waste. Overwatt does: it samples the board
 - **Desktop app.** Live power, FPS, load and temperature while you play; results, history and a one-click shareable report.
 - **CLI.** Scriptable sessions with JSON output, for benchmarking and automation.
 - **Self-contained reports.** One offline HTML file with interactive charts, light and dark themes.
-- **Read-only by construction.** No setter is reachable from the code; a CI audit enforces it. See [Safety](#safety).
+- **Safety you can audit.** Measuring never changes anything; eco mode changes only the power limit, from a single module, and CI fails if that ever stops being true.
 
 <table>
   <tr>
@@ -76,8 +79,8 @@ Nothing in the driver quantifies that waste. Overwatt does: it samples the board
     <td width="50%"><img src="assets/screens/live.png" alt="Live session: power, FPS, load and temperature"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Home: GPU status and target frame rate</sub></td>
-    <td align="center"><sub>Live session (demo data)</sub></td>
+    <td align="center"><sub>Home: GPU status, target frame rate, eco mode</sub></td>
+    <td align="center"><sub>Live session with eco mode (demo data)</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/screens/results.png" alt="Results: estimated saving, key numbers and findings"></td>
@@ -114,6 +117,8 @@ overwatt info --json                       # machine-readable
 overwatt observe --target-fps 144          # record until Ctrl+C
 overwatt observe --duration 600 --out runs # 10-minute run into ./runs
 overwatt observe --demo                    # simulated session, no GPU needed
+overwatt observe --target-fps 60 --eco     # eco mode (administrator terminal)
+overwatt restore                           # undo a limit left by an interrupted eco session
 overwatt-report runs --open                # HTML report for the latest session
 ```
 
@@ -131,6 +136,8 @@ overwatt observe                        Record a session
     --out <dir>                         Session folder (default ./sessions)
     --gpu <n>                           GPU index (default 0)
     --demo                              Simulated session
+    --eco                               Eco mode: lower the power limit above target, restore at the end
+overwatt restore                        Restore a power limit left by an interrupted eco session
 overwatt-report [session] [-o file] [--open]
 ```
 
@@ -150,6 +157,8 @@ overwatt/
 │     ├── telemetry   NVML sensors: power, clocks, temperature, VRAM (getters only)
 │     ├── frames      PresentMon CSV stream → FPS of the busiest foreground app
 │     ├── analysis    savings model and findings
+│     ├── eco         eco-mode decisions (pure, unit-tested)
+│     ├── control     the only code that changes GPU state: power limit + restore layers
 │     └── recorder    sampling loop, crash-safe JSONL logging
 ├── app/      Tauri 2 desktop app: Rust commands + a dependency-free HTML/JS UI
 ├── report/   overwatt-report: Python (stdlib only) HTML report for CLI sessions
@@ -158,20 +167,22 @@ overwatt/
 
 1. **Measure.** Every 500 ms the recorder reads the GPU through NVML and the foreground game's frame times from PresentMon.
 2. **Model.** For each loaded sample it estimates the power that would still hold the target FPS: `P_static + (P − P_static) · target/fps · 1.10`, clamped to the driver's minimum limit. Real GPUs also drop voltage with clocks, so actual savings tend to be higher.
-3. **Report.** Each session is a folder with `samples.jsonl` and `summary.json`, rendered by the app or by `overwatt-report`.
+3. **Act (eco mode).** If FPS stays above `1.25 × target`, the limit steps down toward what the card draws; below `1.03 × target` it snaps back to the original at once, and that limit becomes a floor.
+4. **Report.** Each session is a folder with `samples.jsonl` and `summary.json`, rendered by the app or by `overwatt-report`.
 
 Details, constants and the file format: [docs/architecture.md](docs/architecture.md).
 
 ## Safety
 
 > [!IMPORTANT]
-> Overwatt only reads. It never changes power limits, clocks, voltage, fans, drivers, the registry or the BIOS, and it makes no network requests.
+> Measuring only reads. Eco mode, when you turn it on, changes one setting: the GPU power limit, never above what you had, and it is restored when the session ends, when Overwatt closes or crashes, and on reboot. Nothing touches clocks, voltage, fans, drivers, the registry or the BIOS, and nothing goes over the network.
 
-- **Enforced in CI.** [`tools/safety_audit.py`](tools/safety_audit.py) scans the agent and the app on every commit and fails on any NVML setter, `nvidia-smi` call, registry access, `unsafe` block or unexpected process spawn.
+- **Enforced in CI.** [`tools/safety_audit.py`](tools/safety_audit.py) fails the build if any code other than `agent/src/control.rs` changes GPU state, if that module uses anything but the power-limit setter, or if any restore safeguard disappears. It also bans `nvidia-smi`, registry access and `unsafe`.
+- **Defense in depth.** Restore on stop, on error unwinding, from a watchdog process if Overwatt is killed, from a recovery file on next launch, and by the driver on reboot.
 - **No injection.** Frame data comes from Windows event tracing, outside the game.
 - **Local data.** Sessions are plain files in `Documents\Overwatt\sessions` (app) or the folder you choose (CLI).
 
-The rules a future adaptive mode must satisfy before it can ship (lower-only limits, restore on exit and crash, panic hotkey, opt-in per game) are specified in [SAFETY.md](SAFETY.md).
+The full rule set is in [SAFETY.md](SAFETY.md).
 
 ## Build from source
 
@@ -196,7 +207,7 @@ Linux builds of the app need `libwebkit2gtk-4.1-dev` and `librsvg2-dev`; NVML te
 <details>
 <summary><b>Can Overwatt damage my GPU or slow down my games?</b></summary>
 
-No. It only reads sensors and does not change any setting, so the GPU behaves exactly as without it.
+Measuring only reads sensors. Eco mode lowers the power limit, which is the opposite of overclocking: the card runs cooler and within its factory range. It gives full power back as soon as FPS drops below your target, and the original limit is restored when the session ends or on reboot.
 </details>
 
 <details>
@@ -229,7 +240,9 @@ Not yet. Telemetry sits behind the `GpuSource` trait, so a new backend is a well
 - [x] Desktop app with installer, history and shareable reports
 - [x] CLI with JSON sessions and an offline HTML report
 - [x] Uncapped-stretch detection (menus, loading screens) for any game
-- [ ] **Adaptive mode**: hold the target FPS by lowering the power limit, under the rules in [SAFETY.md](SAFETY.md)
+- [x] **Eco mode**: hold the target FPS on less power, under the rules in [SAFETY.md](SAFETY.md)
+- [ ] **Smoother on less**: frame-time pacing analysis and smart frame caps to cut latency and stutter while saving power
+- [ ] **Compare sessions**: the same game with and without eco mode, side by side
 - [ ] **Hybrid advisor**: move light apps to the CPU's integrated graphics
 - [ ] AMD and Linux backends
 - [ ] Community dataset of FPS per watt by GPU and game

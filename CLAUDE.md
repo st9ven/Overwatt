@@ -21,6 +21,7 @@ See README.md for the product, CONTRIBUTING.md and docs/architecture.md for the 
 - Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`,
   `ruff check . && ruff format --check .`, `pytest` (in `report/` and `tools/`) and `python tools/safety_audit.py`.
-- Observe mode must stay strictly read-only. Never add code that changes GPU, driver, registry or system state
-  without following every rule in SAFETY.md.
+- Measuring must stay strictly read-only. Only `agent/src/control.rs` may change GPU state, only the power
+  limit, only for eco mode, and every restore layer in SAFETY.md must keep working. Never weaken
+  `tools/safety_audit.py` to make a change pass.
 - Reports stay single offline HTML files: Python stdlib only in `report/`, no dependencies in `app/ui/`.

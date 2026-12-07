@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+### Added
+- **Eco mode** (opt-in): lowers the GPU power limit while a game runs well above the target frame rate,
+  restores full power the moment FPS drops below it, and restores the original limit when the session ends.
+  Available in the app (switch with confirmation, live status, "Restore full power" button, global
+  Ctrl+Shift+F12 hotkey) and the CLI (`observe --eco`).
+- Restore layers for eco mode: end of session, drop on error, a watchdog process if Overwatt is killed,
+  a recovery file applied on next launch, and `overwatt restore`.
+- Reports show the applied eco limit and an eco summary; eco sessions lead with measured draw.
+- The demo GPU reacts to eco mode, so the feature can be tried without NVIDIA hardware.
+
+### Changed
+- The safety audit now allows exactly one state change (the power limit, only in `control.rs`) and
+  checks that every restore safeguard is present.
+- The app header and footer always state whether Overwatt is only measuring or eco mode is active.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

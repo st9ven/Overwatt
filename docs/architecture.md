@@ -64,6 +64,25 @@ drop, so power falls faster than linearly. The estimate never goes below the
 driver's minimum limit, because a power limit is the only control Overwatt
 will ever use.
 
+## Eco mode
+
+`eco.rs` decides and `control.rs` acts; nothing else may change GPU state (enforced by the
+safety audit). Per sample, with `target` the user's FPS target:
+
+| Condition | Action |
+|---|---|
+| No game presenting frames | Restore the original limit |
+| `fps < 1.03 × target` | Restore at once; that limit + 10 W becomes a floor |
+| `fps > 1.25 × target` | Lower toward `min(power, limit) − step`, `step ∈ [3, 20] W`, at most once per second |
+| `1.03 × target ≤ fps < 1.10 × target` | Raise by 5 W |
+| otherwise | Hold |
+
+Every value is clamped to `[driver minimum, limit active before eco]`. Restore layers: end of
+session, `Drop` (also during panic unwinding), a watchdog process waiting on a pipe that the OS
+closes if Overwatt dies, a recovery file read on next launch (`%LOCALAPPDATA%\Overwatt`), and the
+driver itself on reboot. Samples record the applied limit as `power_limit_w`; summaries carry
+`eco` statistics.
+
 ## Uncapped stretches
 
 Samples with a known frame rate are split at `2 × target FPS`. If at least 10% of them

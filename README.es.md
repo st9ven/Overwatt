@@ -12,8 +12,8 @@
 <h3 align="center">Descubre cuánta energía gasta tu GPU en frames que nunca llegas a ver.</h3>
 
 <p align="center">
-  Overwatt mide tu GPU NVIDIA mientras juegas y estima cuántos vatios ahorrarías con un límite de potencia<br>
-  más bajo manteniendo tus FPS objetivo. App de escritorio y CLI, núcleo en Rust, solo lectura.
+  Overwatt mide tu GPU NVIDIA mientras juegas, te muestra cuánta energía se va en frames por encima de tu objetivo<br>
+  y puede recortarla automáticamente con el modo eco. App de escritorio y CLI, núcleo en Rust, seguridad auditada.
 </p>
 
 <p align="center">
@@ -39,14 +39,16 @@
 2. Pulsa **Start session**, abre tu juego y juega de 5 a 10 minutos.
 3. Vuelve a Overwatt y pulsa **Stop & analyse**: verás cuántos vatios podrías ahorrar, gráficas de la sesión y avisos como un consumo alto en reposo.
 
+**Modo eco (opcional).** Actívalo antes de empezar: mientras el juego vaya muy por encima de tu objetivo, Overwatt baja el límite de potencia de la tarjeta; si los FPS bajan, devuelve toda la potencia al instante. Al terminar, o si algo falla, el límite original vuelve. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd> lo desactiva desde dentro de cualquier juego.
+
 Cada sesión se guarda en `Documentos\Overwatt\sessions`, y con **Save & share report** obtienes un informe HTML para compartir.
 
 ## Seguridad
 
 > [!IMPORTANT]
-> Overwatt solo lee. Nunca cambia límites de potencia, relojes, voltaje, ventiladores, drivers, el registro ni la BIOS, y no se conecta a internet.
+> Medir solo lee. El modo eco, si lo activas, cambia un único ajuste: el límite de potencia, nunca por encima del que tenías, y se restaura al terminar, al cerrar Overwatt, si falla y al reiniciar. Nunca toca relojes, voltaje, ventiladores, drivers, el registro ni la BIOS, y no se conecta a internet.
 
-Una auditoría automática revisa el código en cada commit y falla si aparece cualquier llamada capaz de cambiar el estado del sistema. Los FPS se leen del sistema de eventos de Windows, sin inyectar nada en los juegos. Más detalles en [SAFETY.md](SAFETY.md).
+Una auditoría automática revisa el código en cada commit: falla si cualquier parte que no sea el módulo de control cambia algo en la GPU, o si desaparece alguna de las protecciones de restauración. Los FPS se leen del sistema de eventos de Windows, sin inyectar nada en los juegos. Más detalles en [SAFETY.md](SAFETY.md).
 
 ## Más información
 
