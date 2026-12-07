@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Fixed
+- Recording crashed when a light game drew less power than the card's minimum power limit
+  (for example 19 W on a GPU whose minimum is 100 W). Such sessions now report no savings.
+- Frame rate could be attributed to Overwatt's own window, browsers, chat apps or launchers.
+  These are now ignored, so FPS always belongs to the game.
+- Clearer message if a recording ever stops unexpectedly; samples recorded so far are kept.
+
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

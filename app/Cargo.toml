@@ -1,6 +1,6 @@
 [package]
 name = "overwatt-app"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Overwatt desktop app: find the watts your GPU wastes on frames you never see."
 license = "MIT"
