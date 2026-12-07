@@ -16,6 +16,12 @@ pub trait GpuSource {
     fn info(&self) -> GpuInfo;
     /// Read the current state of the GPU. `t` is the session time in seconds.
     fn sample(&mut self, t: f64) -> Sample;
+
+    /// Frame times (ms) for one sample, for simulated sources only. Real GPUs
+    /// get frame times from PresentMon instead.
+    fn simulated_frames(&mut self, _t: f64, _fps: Option<f64>) -> Option<Vec<f64>> {
+        None
+    }
 }
 
 const MW_TO_W: f64 = 1000.0;
@@ -145,6 +151,21 @@ impl GpuSource for DemoSource {
             default_power_limit_w: 225.0,
             enforced_power_limit_w: 225.0,
         }
+    }
+
+    /// One simulated second of frames: steady pacing with a little jitter and a
+    /// hitch every 15 seconds, so smoothness statistics can be tried out.
+    fn simulated_frames(&mut self, t: f64, fps: Option<f64>) -> Option<Vec<f64>> {
+        let fps = fps.filter(|f| *f > 1.0)?;
+        let base = 1000.0 / fps;
+        let n = fps.round() as usize;
+        let mut ft: Vec<f64> = (0..n)
+            .map(|i| base * (1.0 + 0.03 * (((i * 37 + t as usize * 11) % 21) as f64 / 10.0 - 1.0)))
+            .collect();
+        if (t as u64) % 15 == 7 && n > 10 {
+            ft[n / 2] = base * 4.0 + 8.0;
+        }
+        Some(ft)
     }
 
     fn sample(&mut self, t: f64) -> Sample {

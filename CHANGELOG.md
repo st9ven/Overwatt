@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Frame pacing**: every session now reports the 1% low frame rate and stutters per minute (a frame
+  that takes more than twice the recent median and at least 4 ms longer). Shown in the app, the CLI
+  summary and the HTML report, with a "1% low" line on the FPS chart and a finding when stutters are frequent.
+- **Compare sessions**: tick two sessions in History to see them side by side (power, energy per minute,
+  FPS, 1% low, stutters, efficiency, temperature) with the difference between them.
+- Second escape hotkey without function keys: Ctrl+Shift+Alt+E (Ctrl+Shift+F12 still works).
+
+### Changed
+- The eco mode switch turns itself off when a session ends, so every eco session is a fresh, confirmed choice.
+- With eco mode, the headline separates time near your target from time far above it (twice the target or
+  more), using only measured frame rate.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

@@ -13,7 +13,10 @@
 //! minimum power limit, because that is the only knob Overwatt will ever use.
 
 use crate::eco::EcoStats;
-use crate::model::{Finding, GpuInfo, Sample, Severity, Summary, UncappedStats};
+use crate::frames::quantile;
+use crate::model::{
+    Finding, GpuInfo, PacingStats, PacingSummary, Sample, Severity, Summary, UncappedStats,
+};
 
 /// Share of the default power limit treated as baseline (memory, VRM, fans...).
 const STATIC_FRACTION: f64 = 0.15;
@@ -27,7 +30,7 @@ const LOAD_UTIL_PCT: u32 = 30;
 const IDLE_HIGH_W: f64 = 40.0;
 const HOT_TEMP_C: f64 = 83.0;
 /// Frame rates at or above this multiple of the target count as "uncapped".
-const UNCAPPED_FACTOR: f64 = 2.0;
+pub const UNCAPPED_FACTOR: f64 = 2.0;
 /// Uncapped stretches are reported when they cover at least this share of the session...
 const UNCAPPED_MIN_SHARE_PCT: f64 = 10.0;
 /// ...and span at least this many samples.
@@ -112,6 +115,69 @@ fn energy_wh(points: &[(f64, f64)]) -> Option<f64> {
     Some(joules / 3600.0)
 }
 
+/// Pacing statistics for a set of frame times (ms) and the stutters counted among them.
+pub fn pacing_stats(frame_times: &[f64], stutters: u64) -> Option<PacingStats> {
+    if frame_times.len() < 30 {
+        return None;
+    }
+    let minutes = frame_times.iter().sum::<f64>() / 60_000.0;
+    let mut v = frame_times.to_vec();
+    let p99 = quantile(&mut v, 0.99)?;
+    (p99 > 0.0 && minutes > 0.0).then(|| PacingStats {
+        frames: frame_times.len() as u64,
+        low1_fps: 1000.0 / p99,
+        stutters,
+        stutters_per_min: stutters as f64 / minutes,
+    })
+}
+
+/// Frame times collected by the recorder, split by the uncapped threshold.
+#[derive(Debug, Default, Clone)]
+pub struct FrameLog {
+    pub all: Vec<f64>,
+    pub all_stutters: u64,
+    pub near: Vec<f64>,
+    pub near_stutters: u64,
+}
+
+impl FrameLog {
+    /// Add the frames of one sample; `near` is true when the sample's FPS is below
+    /// the uncapped threshold.
+    pub fn add(&mut self, frame_times: &[f64], stutters: u32, near: bool) {
+        self.all.extend_from_slice(frame_times);
+        self.all_stutters += u64::from(stutters);
+        if near {
+            self.near.extend_from_slice(frame_times);
+            self.near_stutters += u64::from(stutters);
+        }
+    }
+}
+
+/// Attach smoothness statistics and, when relevant, a finding about stutters.
+pub fn add_pacing(summary: &mut Summary, log: &FrameLog) {
+    let Some(all) = pacing_stats(&log.all, log.all_stutters) else {
+        return;
+    };
+    let near = pacing_stats(&log.near, log.near_stutters);
+    let focus = near.as_ref().unwrap_or(&all);
+    if focus.stutters_per_min >= 2.0 {
+        summary.findings.push(Finding {
+            severity: Severity::Warning,
+            code: "stutter".into(),
+            message: format!(
+                "{} stutters ({:.1} per minute) were measured, frames that took more than twice as long as \
+                 the ones around them. The slowest 1% of frames ran at {:.0} FPS. Common causes: VRAM or RAM \
+                 running out, shader compilation, background apps, or thermal throttling.",
+                focus.stutters, focus.stutters_per_min, focus.low1_fps
+            ),
+        });
+    }
+    summary.pacing = Some(PacingSummary {
+        all,
+        near_target: near,
+    });
+}
+
 /// Attach eco-mode statistics and an explanatory finding to a summary.
 pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
     let lowered: Vec<&Sample> = samples
@@ -137,7 +203,7 @@ pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
                 severity: Severity::Info,
                 code: "eco-applied".into(),
                 message: format!(
-                    "Eco mode lowered the power limit during {share:.0}% of gameplay, to {avg_limit:.0} W on average \
+                    "Eco mode lowered the power limit during {share:.0}% of the time a game was running, to {avg_limit:.0} W on average \
                      (from {:.0} W). {restores} The original limit was restored when the session ended.",
                     stats.ceiling_w
                 ),
@@ -329,6 +395,7 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         top_app,
         uncapped,
         eco: None,
+        pacing: None,
         findings,
         gpu,
     }
@@ -490,6 +557,41 @@ mod tests {
         v.as_object_mut().unwrap().remove("uncapped");
         let back: Summary = serde_json::from_value(v).unwrap();
         assert!(back.uncapped.is_none());
+    }
+
+    #[test]
+    fn pacing_summary_and_stutter_finding() {
+        let mut log = FrameLog::default();
+        // One minute at ~165 FPS near the target, with 5 hitches...
+        let mut near = vec![6.06; 9900];
+        for i in 0..5 {
+            near[i * 1000] = 30.0;
+        }
+        log.add(&near, 5, true);
+        // ...and an uncapped stretch that must not hide them.
+        log.add(&vec![1.0; 5000], 0, false);
+        let mut s = summarize(gpu(), &[], 165.0);
+        add_pacing(&mut s, &log);
+        let p = s.pacing.as_ref().unwrap();
+        let near = p.near_target.as_ref().unwrap();
+        assert_eq!(near.stutters, 5);
+        assert!(
+            (near.stutters_per_min - 5.0).abs() < 0.3,
+            "{}",
+            near.stutters_per_min
+        );
+        assert!(p.all.frames == 14_900);
+        assert!(s.findings.iter().any(|f| f.code == "stutter"));
+    }
+
+    #[test]
+    fn smooth_sessions_raise_no_stutter_finding() {
+        let mut log = FrameLog::default();
+        log.add(&vec![6.0; 10_000], 0, true);
+        let mut s = summarize(gpu(), &[], 165.0);
+        add_pacing(&mut s, &log);
+        assert!(s.pacing.is_some());
+        assert!(!s.findings.iter().any(|f| f.code == "stutter"));
     }
 
     #[test]

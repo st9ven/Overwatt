@@ -14,6 +14,7 @@ TITLES = {
     "eco-applied": "Eco mode",
     "power-headroom": "Power headroom",
     "uncapped-fps": "Uncapped frame rate",
+    "stutter": "Stutters",
     "high-idle-power": "High idle power",
     "no-headroom": "Already efficient",
     "no-fps-data": "No frame-rate data",
@@ -53,7 +54,7 @@ color:var(--text-secondary);background:var(--surface-1)}
 display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center}
 .hero .big{font-size:56px;font-weight:650;line-height:1;color:var(--good-text)}
 .hero p{margin:0}
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
 .tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
 .tile .k{font-size:12px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em}
 .tile .v{font-size:24px;font-weight:600;margin-top:2px}
@@ -138,24 +139,51 @@ def _tile(label: str, value: str, unit: str = "") -> str:
     return f'<div class="tile"><div class="k">{escape(label)}</div><div class="v">{value}{u}</div></div>'
 
 
+def _avg(rows: list[dict[str, Any]], key: str) -> float:
+    return sum(r[key] for r in rows) / len(rows)
+
+
+def _lows(s: dict[str, Any]) -> dict[str, Any] | None:
+    pacing = s.get("pacing") or {}
+    return pacing.get("near_target") or pacing.get("all")
+
+
 def _eco_hero(s: dict[str, Any], samples: list[dict[str, Any]]) -> str | None:
-    """Headline for eco sessions: measured draw with eco on, no guessed counterfactual."""
+    """Headline for eco sessions: measured draw with eco on, no guessed counterfactual.
+
+    The session is split by what was measured, never by guessing what the game showed:
+    below twice the target FPS ("near") and at or above it.
+    """
     eco = s.get("eco")
-    rows = [r for r in samples if r.get("power_limit_w") is not None and r.get("power_w") is not None]
-    if not eco or not rows:
+    target = s.get("target_fps", 60)
+    threshold = target * 2
+    rows = [r for r in samples if r.get("fps") is not None and r.get("power_w") is not None]
+    eco_rows = [r for r in rows if r.get("power_limit_w") is not None]
+    if not eco or not eco_rows:
         return None
-    power = sum(r["power_w"] for r in rows) / len(rows)
-    limit = sum(r["power_limit_w"] for r in rows) / len(rows)
-    fps_rows = [r["fps"] for r in rows if r.get("fps") is not None]
-    fps = (
-        f"at {sum(fps_rows) / len(fps_rows):.0f} FPS against a {s.get('target_fps', 60):.0f} FPS target. "
-        if fps_rows
+    near = [r for r in rows if r["fps"] < threshold]
+    above = [r for r in eco_rows if r["fps"] >= threshold]
+    ceiling = eco.get("ceiling_w", 0)
+    closing = "<b>The original limit was restored when the session ended.</b>"
+    if not near:
+        return (
+            f'<section class="hero"><div class="big">{_avg(eco_rows, "power_w"):.0f} W</div><p><b>Average draw '
+            f"while eco mode was limiting power</b>, with a {_avg(eco_rows, 'power_limit_w'):.0f} W limit instead of "
+            f"{ceiling:.0f} W. {closing}</p></section>"
+        )
+    lows = _lows(s)
+    low = f" (1% low {lows['low1_fps']:.0f} FPS)" if lows else ""
+    above_txt = (
+        f"When the frame rate ran above {threshold:.0f} FPS (often menus or loading screens), eco mode held the "
+        f"card at {_avg(above, 'power_w'):.0f} W with a {_avg(above, 'power_limit_w'):.0f} W limit, instead of up "
+        f"to {ceiling:.0f} W. "
+        if above
         else ""
     )
     return (
-        f'<section class="hero"><div class="big">{power:.0f} W</div><p><b>Average draw while eco mode was '
-        f"limiting power</b>, {fps}The limit averaged {limit:.0f} W instead of {eco.get('ceiling_w', 0):.0f} W. "
-        "<b>The original limit was restored when the session ended.</b></p></section>"
+        f'<section class="hero"><div class="big">{_avg(near, "power_w"):.0f} W</div><p><b>Near your target, the '
+        f"GPU drew {_avg(near, 'power_w'):.0f} W</b> at {_avg(near, 'fps'):.0f} FPS{low}. {above_txt}{closing}"
+        "</p></section>"
     )
 
 
@@ -225,6 +253,12 @@ def _table(session: Session) -> str:
 def build_charts(session: Session) -> list[Chart]:
     target = float(session.summary.get("target_fps", 60))
     gpu = session.summary.get("gpu", {})
+    p99 = session.series("frame_p99_ms")
+    lows_series = (
+        [Series("1% low", [(t, 1000 / v if v else None) for t, v in p99], "var(--series-2)", dashed=True)]
+        if any(v for _, v in p99)
+        else []
+    )
     limit = session.series("power_limit_w")
     eco_series = (
         [Series("Eco limit", limit, "var(--good)", dashed=True)]
@@ -248,7 +282,7 @@ def build_charts(session: Session) -> list[Chart]:
         Chart(
             "Frame rate",
             "FPS",
-            [Series("FPS", session.series("fps"), "var(--series-1)")],
+            [Series("FPS", session.series("fps"), "var(--series-1)")] + lows_series,
             ref=RefLine(target, f"Target {target:.0f}"),
         ),
         Chart(
@@ -276,8 +310,10 @@ def render_html(session: Session) -> str:
             _tile("Average power", _f(s.get("avg_power_w"), 0), "W"),
             _tile("Peak power", _f(s.get("max_power_w"), 0), "W"),
             _tile("Energy used", _f(s.get("energy_wh"), 2), "Wh"),
-            _tile("Average FPS", _f(s.get("avg_fps"), 0)),
             _tile("Efficiency", _f(s.get("fps_per_watt"), 2), "FPS/W"),
+            _tile("Average FPS", _f(s.get("avg_fps"), 0)),
+            _tile("1% low", _f((_lows(s) or {}).get("low1_fps"), 0), "FPS"),
+            _tile("Stutters", _f((_lows(s) or {}).get("stutters_per_min"), 1), "/min"),
             _tile("Idle draw", _f(s.get("idle_median_power_w"), 0), "W"),
         ]
     )

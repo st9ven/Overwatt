@@ -120,8 +120,15 @@ def test_eco_session_shows_limit_line(session_dir: Path):
     (session_dir / "summary.json").write_text(json.dumps(summary))
     html = render_html(load(session_dir))
     assert "Eco limit" in html
-    assert "Average draw while eco mode was limiting power" in html
+    assert "Near your target, the GPU drew" in html
+    assert "The original limit was restored" in html
 
 
 def test_sessions_without_eco_have_no_limit_line():
     assert "Eco limit" not in render_html(load(FIXTURE))
+
+
+def test_pacing_tiles_and_low_line():
+    html = render_html(load(FIXTURE))
+    assert "1% low" in html and "Stutters" in html
+    assert html.count("1% low") >= 2  # tile and chart legend

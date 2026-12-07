@@ -42,6 +42,15 @@ pub struct Sample {
     /// Power limit applied by eco mode at this sample; `None` when eco mode is off.
     #[serde(default)]
     pub power_limit_w: Option<f64>,
+    /// Frames the game presented since the previous sample.
+    #[serde(default)]
+    pub frames: Option<u32>,
+    /// 99th-percentile frame time of those frames, in ms (`1000 / x` = 1% low FPS).
+    #[serde(default)]
+    pub frame_p99_ms: Option<f64>,
+    /// Stutters among those frames (see `frames::pacing`).
+    #[serde(default)]
+    pub stutters: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +83,25 @@ pub struct UncappedStats {
     pub rest_avg_power_w: Option<f64>,
 }
 
+/// Smoothness of a set of frames.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PacingStats {
+    pub frames: u64,
+    /// Frame rate of the slowest 1% of frames.
+    pub low1_fps: f64,
+    pub stutters: u64,
+    /// Stutters per minute of frames.
+    pub stutters_per_min: f64,
+}
+
+/// Smoothness over the whole session, and over the stretches near the target
+/// (below the uncapped threshold), which is where a player actually notices it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PacingSummary {
+    pub all: PacingStats,
+    pub near_target: Option<PacingStats>,
+}
+
 /// Aggregated result of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
@@ -101,5 +129,8 @@ pub struct Summary {
     /// Present when eco mode was on during the session.
     #[serde(default)]
     pub eco: Option<crate::eco::EcoStats>,
+    /// Smoothness statistics, when frame times were available.
+    #[serde(default)]
+    pub pacing: Option<PacingSummary>,
     pub findings: Vec<Finding>,
 }

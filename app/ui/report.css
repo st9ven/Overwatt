@@ -45,7 +45,7 @@
 .ow-big { font-size: 56px; font-weight: 700; line-height: 1; color: var(--ow-good-text); letter-spacing: -0.02em; }
 .ow-big.muted { color: var(--ow-text-2); }
 
-.ow-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.ow-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
 .ow-tile { background: var(--ow-surface); border: 1px solid var(--ow-border); border-radius: 12px; padding: 12px 16px; }
 .ow-k { font-size: 11px; color: var(--ow-text-2); text-transform: uppercase; letter-spacing: 0.06em; }
 .ow-v { font-size: 22px; font-weight: 600; margin-top: 2px; }

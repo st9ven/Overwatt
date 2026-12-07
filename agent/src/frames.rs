@@ -93,21 +93,78 @@ impl CsvParser {
     }
 }
 
-/// Keeps a sliding window of frame times per application.
+/// Frame-pacing statistics for a batch of consecutive frames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pacing {
+    pub frames: u32,
+    /// 99th-percentile frame time, in ms. `1000 / p99_ms` is the "1% low" frame rate.
+    pub p99_ms: f64,
+    /// Frames that took more than twice the batch median and at least 4 ms longer.
+    pub stutters: u32,
+}
+
+/// A frame counts as a stutter if it took this many times the typical frame...
+const STUTTER_FACTOR: f64 = 2.0;
+/// ...and at least this many milliseconds more, so tiny jitter at very high FPS is ignored.
+const STUTTER_MIN_EXTRA_MS: f64 = 4.0;
+
+/// Value at quantile `q` (0–1) of `v`, which is sorted in place.
+pub fn quantile(v: &mut [f64], q: f64) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    let idx = ((v.len() - 1) as f64 * q.clamp(0.0, 1.0)).round() as usize;
+    Some(v[idx])
+}
+
+/// Pacing of a batch of frame times (ms). Needs a few frames to be meaningful.
+pub fn pacing(frame_times: &[f64]) -> Option<Pacing> {
+    if frame_times.len() < 5 {
+        return None;
+    }
+    let mut sorted = frame_times.to_vec();
+    let median = quantile(&mut sorted, 0.5)?;
+    let p99_ms = quantile(&mut sorted, 0.99)?;
+    let stutters = frame_times
+        .iter()
+        .filter(|ft| **ft > median * STUTTER_FACTOR && **ft - median >= STUTTER_MIN_EXTRA_MS)
+        .count() as u32;
+    Some(Pacing {
+        frames: frame_times.len() as u32,
+        p99_ms,
+        stutters,
+    })
+}
+
+/// What the tracker reports for the busiest application at each sample.
+#[derive(Debug, Clone)]
+pub struct FrameSample {
+    pub app: String,
+    pub fps: f64,
+    /// Frame times (ms) presented by that application since the previous sample.
+    pub frame_times: Vec<f64>,
+}
+
+/// Keeps a sliding window of frame times per application, plus the frames
+/// received since the last sample (for pacing statistics).
 #[derive(Debug, Default)]
 pub struct FrameTracker {
     frames: HashMap<String, VecDeque<(Instant, f64)>>,
+    pending: HashMap<String, Vec<f64>>,
 }
 
 impl FrameTracker {
     const WINDOW: Duration = Duration::from_secs(1);
 
     pub fn push(&mut self, app: String, ms: f64, at: Instant) {
+        self.pending.entry(app.clone()).or_default().push(ms);
         self.frames.entry(app).or_default().push_back((at, ms));
     }
 
-    /// FPS of the busiest non-system application over the last second.
-    pub fn current(&mut self, now: Instant) -> Option<(String, f64)> {
+    /// FPS of the busiest non-system application over the last second, and its
+    /// frames since the previous call. Pending frames of other apps are dropped.
+    pub fn current(&mut self, now: Instant) -> Option<FrameSample> {
         for q in self.frames.values_mut() {
             while q
                 .front()
@@ -117,7 +174,8 @@ impl FrameTracker {
             }
         }
         self.frames.retain(|_, q| !q.is_empty());
-        self.frames
+        let busiest = self
+            .frames
             .iter()
             .filter(|(app, _)| !is_ignored(app))
             .max_by_key(|(_, q)| q.len())
@@ -125,7 +183,13 @@ impl FrameTracker {
                 let total_ms: f64 = q.iter().map(|(_, ms)| ms).sum();
                 (q.len() >= 3 && total_ms > 0.0)
                     .then(|| (app.clone(), q.len() as f64 * 1000.0 / total_ms))
-            })
+            });
+        let mut pending = std::mem::take(&mut self.pending);
+        busiest.map(|(app, fps)| FrameSample {
+            frame_times: pending.remove(&app).unwrap_or_default(),
+            app,
+            fps,
+        })
     }
 }
 
@@ -176,7 +240,7 @@ impl PresentMon {
         })
     }
 
-    pub fn current(&mut self) -> Option<(String, f64)> {
+    pub fn current(&mut self) -> Option<FrameSample> {
         for (app, ms, at) in self.rx.try_iter() {
             self.tracker.push(app, ms, at);
         }
@@ -213,6 +277,38 @@ mod tests {
     }
 
     #[test]
+    fn smooth_frames_have_no_stutters() {
+        let p = pacing(&[6.0, 6.1, 5.9, 6.0, 6.2, 6.0, 5.8, 6.1]).unwrap();
+        assert_eq!(p.stutters, 0);
+        assert_eq!(p.frames, 8);
+        assert!(p.p99_ms < 6.3);
+    }
+
+    #[test]
+    fn hitches_are_counted_but_jitter_is_not() {
+        let mut ft = vec![6.0; 100];
+        ft[10] = 25.0; // a visible hitch
+        ft[50] = 40.0; // another one
+        ft[70] = 9.0; // 1.5x: jitter, not a stutter
+        let p = pacing(&ft).unwrap();
+        assert_eq!(p.stutters, 2);
+        assert!(p.p99_ms >= 25.0, "p99 {}", p.p99_ms);
+    }
+
+    #[test]
+    fn tiny_spikes_at_very_high_fps_are_ignored() {
+        // 1 ms frames with a 2.5 ms one: more than 2x, but only 1.5 ms extra.
+        let mut ft = vec![1.0; 50];
+        ft[5] = 2.5;
+        assert_eq!(pacing(&ft).unwrap().stutters, 0);
+    }
+
+    #[test]
+    fn too_few_frames_give_no_pacing() {
+        assert!(pacing(&[6.0, 7.0]).is_none());
+    }
+
+    #[test]
     fn rejects_garbage_rows() {
         let mut p = CsvParser::default();
         p.feed("Application,MsBetweenPresents");
@@ -239,7 +335,7 @@ mod tests {
         for _ in 0..90 {
             t.push("Minecraft.Windows.exe".into(), 1000.0 / 90.0, now);
         }
-        assert_eq!(t.current(now).unwrap().0, "Minecraft.Windows.exe");
+        assert_eq!(t.current(now).unwrap().app, "Minecraft.Windows.exe");
     }
 
     #[test]
@@ -252,8 +348,11 @@ mod tests {
         for _ in 0..60 {
             t.push("game.exe".into(), 1000.0 / 60.0, now);
         }
-        let (app, fps) = t.current(now).unwrap();
-        assert_eq!(app, "game.exe");
-        assert!((fps - 60.0).abs() < 0.01);
+        let f = t.current(now).unwrap();
+        assert_eq!(f.app, "game.exe");
+        assert!((f.fps - 60.0).abs() < 0.01);
+        assert_eq!(f.frame_times.len(), 60);
+        // Pending frames are consumed by each call.
+        assert!(t.current(now).unwrap().frame_times.is_empty());
     }
 }

@@ -29,6 +29,21 @@
     "avg_power_w": 212.08666666666667,
     "rest_avg_power_w": 149.78000000000003
   },
+  "eco": null,
+  "pacing": {
+    "all": {
+      "frames": 10675,
+      "low1_fps": 70.32906403940888,
+      "stutters": 6,
+      "stutters_per_min": 3.990562431035929
+    },
+    "near_target": {
+      "frames": 2220,
+      "low1_fps": 69.341796875,
+      "stutters": 2,
+      "stutters_per_min": 3.9869759568521848
+    }
+  },
   "findings": [
     {
       "severity": "opportunity",
@@ -44,6 +59,11 @@
       "severity": "warning",
       "code": "high-idle-power",
       "message": "At idle the GPU draws 66 W; around 15-25 W is typical. Common causes: several monitors at different refresh rates, 'Prefer maximum performance' in the NVIDIA Control Panel, or a browser/app holding the GPU awake."
+    },
+    {
+      "severity": "warning",
+      "code": "stutter",
+      "message": "2 stutters (4.0 per minute) were measured, frames that took more than twice as long as the ones around them. The slowest 1% of frames ran at 69 FPS. Common causes: VRAM or RAM running out, shader compilation, background apps, or thermal throttling."
     }
   ]
 }

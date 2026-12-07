@@ -347,6 +347,14 @@ fn print_summary(s: &Summary) {
     println!("  Energy used        {}", f(s.energy_wh, " Wh", 2));
     println!("  Average FPS        {}", f(s.avg_fps, "", 1));
     println!("  Efficiency         {}", f(s.fps_per_watt, " FPS/W", 3));
+    if let Some(p) = &s.pacing {
+        let near = p.near_target.as_ref().unwrap_or(&p.all);
+        println!("  1% low             {:.0} FPS", near.low1_fps);
+        println!(
+            "  Stutters           {} ({:.1}/min)",
+            near.stutters, near.stutters_per_min
+        );
+    }
     println!(
         "  Possible savings   {} ({})",
         f(s.est_savings_w, " W", 1),

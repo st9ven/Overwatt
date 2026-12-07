@@ -21,6 +21,9 @@ SAMPLE_FIELDS = (
     "app",
     "est_cap_w",
     "power_limit_w",
+    "frames",
+    "frame_p99_ms",
+    "stutters",
 )
 
 

@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
 
   const FPS_CHOICES = [30, 60, 75, 120, 144, 165, 240];
-  const state = { target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, eco: false };
+  const state = { selected: [], target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, eco: false };
 
   try {
     const saved = Number(localStorage.getItem("overwatt.target"));
@@ -28,7 +28,7 @@
   function show(view) {
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
     document.querySelectorAll(".tab").forEach((b) =>
-      b.classList.toggle("active", b.dataset.nav === view || (view !== "history" && b.dataset.nav === "home")));
+      b.classList.toggle("active", b.dataset.nav === view || (view === "compare" && b.dataset.nav === "history") || (!["history", "compare"].includes(view) && b.dataset.nav === "home")));
     if (view === "home") startIdle(); else stopIdle();
     if (view === "history") loadHistory();
   }
@@ -135,11 +135,10 @@
     $("eco-bar").classList.remove("off");
     $("btn-eco-off").hidden = !state.eco;
     $("eco-status").textContent = "Eco mode on · full power until the game runs above your target";
-    const key = (state.status && state.status.panic_shortcut) || "Ctrl+Shift+F12";
     $("eco-hint").textContent = !state.eco ? ""
-      : started && started.hotkey ? `Restore full power anytime: ${key}`
+      : started && started.hotkey ? `Restore full power anytime: ${started.hotkey}`
       : demo ? "Demo session: nothing on your GPU is changed."
-      : `${key} is in use by another app; use "Restore full power" instead.`;
+      : `The escape hotkeys are in use by another app; use "Restore full power" instead.`;
     spark.limit = [];
     ["l-power", "l-fps", "l-util", "l-temp"].forEach((id) => ($(id).textContent = "–"));
     $("l-app").textContent = "waiting for a game…";
@@ -259,6 +258,8 @@
     } finally {
       $("btn-stop").disabled = false;
       setBadge(false);
+      // Eco mode is opt-in per session: it never carries over to the next one.
+      setEco(false);
       document.querySelectorAll(".tab").forEach((b) => (b.disabled = false));
     }
   }
@@ -304,6 +305,8 @@
     let items = [];
     try { items = await invoke("list_sessions"); } catch (e) { toast(errText(e), true); }
     box.replaceChildren();
+    state.selected = state.selected.filter((id) => items.some((it) => it.id === id));
+    $("btn-compare").disabled = state.selected.length !== 2;
     if (!items.length) {
       const p = document.createElement("div");
       p.className = "empty";
@@ -314,6 +317,7 @@
     for (const it of items) {
       const row = document.createElement("div");
       row.className = "row";
+      row.dataset.id = it.id;
       row.tabIndex = 0;
       const d = new Date(it.started_ms);
       const left = document.createElement("div");
@@ -344,7 +348,14 @@
         if (!confirmDelete(del)) return;
         try { await invoke("delete_session", { id: it.id }); loadHistory(); } catch (e) { toast(errText(e), true); }
       };
-      row.append(left, fps, pw, pill, del);
+      const pick = document.createElement("input");
+      pick.type = "checkbox";
+      pick.className = "pick";
+      pick.setAttribute("aria-label", "Select for comparison");
+      pick.checked = state.selected.includes(it.id);
+      pick.onclick = (ev) => ev.stopPropagation();
+      pick.onchange = () => togglePick(it.id, pick.checked);
+      row.append(pick, left, fps, pw, pill, del);
       const open = async () => {
         try { openResults(await invoke("load_session", { id: it.id })); } catch (e) { toast(errText(e), true); }
       };
@@ -352,6 +363,80 @@
       row.onkeydown = (ev) => { if (ev.key === "Enter") open(); };
       box.append(row);
     }
+  }
+
+  /* ---------- compare ---------- */
+  function togglePick(id, on) {
+    state.selected = state.selected.filter((x) => x !== id);
+    if (on) state.selected.push(id);
+    // Keep the two most recent picks.
+    if (state.selected.length > 2) state.selected.shift();
+    document.querySelectorAll("#history-list .pick").forEach((cb, i) => {
+      const id2 = cb.closest(".row").dataset.id;
+      cb.checked = state.selected.includes(id2);
+    });
+    $("btn-compare").disabled = state.selected.length !== 2;
+  }
+
+  const minutes = (s) => (s.duration_s || 0) / 60;
+  const lowsOf = (s) => s.pacing && (s.pacing.near_target || s.pacing.all);
+  // [label, getter, decimals, unit, direction] — direction: -1 lower is better, 1 higher is better, 0 neutral.
+  const METRICS = [
+    ["Average power", (s) => s.avg_power_w, 0, "W", -1],
+    ["Energy per minute", (s) => (s.energy_wh != null && minutes(s) > 0 ? s.energy_wh / minutes(s) : null), 2, "Wh", -1],
+    ["Average FPS", (s) => s.avg_fps, 0, "", 0],
+    ["1% low", (s) => lowsOf(s) && lowsOf(s).low1_fps, 0, "FPS", 1],
+    ["Stutters per minute", (s) => lowsOf(s) && lowsOf(s).stutters_per_min, 1, "", -1],
+    ["Efficiency", (s) => s.fps_per_watt, 2, "FPS/W", 1],
+    ["Average temperature", (s) => s.avg_temp_c, 0, "°C", -1],
+  ];
+
+  async function openCompare() {
+    if (state.selected.length !== 2) return;
+    let a, b;
+    try {
+      [a, b] = await Promise.all(state.selected.map((id) => invoke("load_session", { id })));
+    } catch (e) { toast(errText(e), true); return; }
+    // Oldest first, so the difference reads "second against first".
+    if (sessionDate(a.id) > sessionDate(b.id)) [a, b] = [b, a];
+    const table = $("compare-table");
+    table.replaceChildren();
+    const cell = (tag, text, cls) => { const c = document.createElement(tag); if (cls) c.className = cls; c.textContent = text; return c; };
+    const head = document.createElement("tr");
+    head.append(cell("th", ""));
+    for (const x of [a, b]) {
+      const th = document.createElement("th");
+      const d = sessionDate(x.id);
+      th.append(cell("span", `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, "when"),
+        `${x.summary.eco ? "Eco mode" : "Measuring only"} · target ${fmt(x.summary.target_fps)} FPS · ${clock(x.summary.duration_s)}`);
+      head.append(th);
+    }
+    head.append(cell("th", "Difference"));
+    table.append(head);
+    for (const [label, get, dec, unit, dir] of METRICS) {
+      const va = get(a.summary), vb = get(b.summary);
+      const tr = document.createElement("tr");
+      tr.append(cell("td", label), cell("td", va == null ? "–" : `${fmt(va, dec)} ${unit}`.trim(), "v"),
+        cell("td", vb == null ? "–" : `${fmt(vb, dec)} ${unit}`.trim(), "v"));
+      let cls = "flat", text = "–";
+      if (va != null && vb != null) {
+        const diff = vb - va;
+        const pct = va !== 0 ? (diff / Math.abs(va)) * 100 : null;
+        const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
+        text = `${sign}${fmt(Math.abs(diff), dec)} ${unit}`.trim() + (pct != null && Math.abs(pct) >= 0.5 ? ` (${sign}${fmt(Math.abs(pct))}%)` : "");
+        const tiny = pct != null ? Math.abs(pct) < 2 : Math.abs(diff) < 1e-9;
+        cls = dir === 0 || tiny ? "flat" : (diff * dir > 0 ? "good" : "bad");
+      }
+      tr.append(cell("td", text, `delta ${cls}`));
+      table.append(tr);
+    }
+    const notes = [];
+    if (a.summary.target_fps !== b.summary.target_fps) notes.push("The sessions use different FPS targets.");
+    if (a.summary.gpu && b.summary.gpu && a.summary.gpu.name !== b.summary.gpu.name) notes.push("The sessions were recorded on different GPUs.");
+    if (a.summary.top_app && b.summary.top_app && a.summary.top_app !== b.summary.top_app) notes.push(`Different games were running (${a.summary.top_app} and ${b.summary.top_app}).`);
+    $("compare-note").hidden = !notes.length;
+    $("compare-note").textContent = notes.length ? `${notes.join(" ")} Compare with care.` : "";
+    show("compare");
   }
 
   /* Two-click delete without a blocking dialog: first click arms, second deletes. */
@@ -378,6 +463,8 @@
   $("eco-confirm").onclick = () => { $("eco-modal").hidden = true; setEco(true); };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("eco-modal").hidden) $("eco-cancel").onclick(); });
   $("btn-eco-off").onclick = ecoOff;
+  $("btn-compare").onclick = openCompare;
+  $("btn-compare-back").onclick = () => show("history");
   $("btn-folder").onclick = () => invoke("open_sessions_folder").catch((e) => toast(errText(e), true));
 
   renderChips();

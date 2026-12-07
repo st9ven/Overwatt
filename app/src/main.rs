@@ -20,8 +20,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
-/// Global hotkey that switches eco mode off from anywhere, even inside a game.
-const PANIC_SHORTCUT: &str = "Ctrl+Shift+F12";
+/// Global hotkeys that switch eco mode off from anywhere, even inside a game.
+/// The first one avoids function keys, which need Fn on many keyboards.
+const PANIC_SHORTCUTS: [&str; 2] = ["Ctrl+Shift+Alt+E", "Ctrl+Shift+F12"];
 /// Argument that turns this executable into the eco watchdog (see `control.rs`).
 const WATCHDOG_ARG: &str = "--eco-watchdog";
 
@@ -146,7 +147,7 @@ fn status(app: AppHandle, state: State<AppState>) -> Status {
         sessions_dir: sessions_dir(&app)
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
-        panic_shortcut: PANIC_SHORTCUT,
+        panic_shortcut: PANIC_SHORTCUTS[0],
         recovered_w: state.recovered_w.lock().ok().and_then(|mut r| r.take()),
     }
 }
@@ -209,18 +210,24 @@ fn start_session(
             return Err(e);
         }
     };
-    let mut hotkey = false;
+    let mut hotkey = None;
     if eco {
-        let flag = recorder.eco_off_flag();
-        // Another app may already own the shortcut; the UI then points to the button instead.
-        hotkey = app
-            .global_shortcut()
-            .on_shortcut(PANIC_SHORTCUT, move |_, _, event| {
-                if event.state == ShortcutState::Pressed {
-                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                }
-            })
-            .is_ok();
+        // Another app may already own a shortcut; the UI shows the one that worked,
+        // or points to the button if none did.
+        for key in PANIC_SHORTCUTS {
+            let flag = recorder.eco_off_flag();
+            let ok = app
+                .global_shortcut()
+                .on_shortcut(key, move |_, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                })
+                .is_ok();
+            if ok && hotkey.is_none() {
+                hotkey = Some(key);
+            }
+        }
     }
     *slot = Some(recorder);
     Ok(SessionStart { hotkey })
@@ -228,8 +235,8 @@ fn start_session(
 
 #[derive(Serialize)]
 struct SessionStart {
-    /// The escape hotkey is registered for this session.
-    hotkey: bool,
+    /// Escape hotkey registered for this session, if any.
+    hotkey: Option<&'static str>,
 }
 
 /// Switch eco mode off at once (restores the original power limit); recording continues.
@@ -266,7 +273,9 @@ fn stop_session(app: AppHandle, state: State<AppState>) -> Result<LoadedSession,
     let result = recorder.stop();
     // The recorder has restored the power limit; the watchdog can now exit.
     finish_watchdog(&state);
-    let _ = app.global_shortcut().unregister(PANIC_SHORTCUT);
+    for key in PANIC_SHORTCUTS {
+        let _ = app.global_shortcut().unregister(key);
+    }
     let SessionResult {
         dir,
         summary,

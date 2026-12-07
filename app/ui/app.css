@@ -149,3 +149,21 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2)
 .badge.eco { color: #04160a; background: var(--green); border-color: var(--green); font-weight: 600; }
 .live-actions { flex: none; }
 .live-actions button { white-space: nowrap; }
+
+/* History selection and comparison */
+.hint-top { margin: -6px 0 12px; font-size: 13px; }
+.row { grid-template-columns: 22px 1fr auto auto auto 32px; }
+.pick { width: 16px; height: 16px; accent-color: var(--green); cursor: pointer; }
+.compare-card { padding: 6px 18px; }
+.compare { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.compare th, .compare td { padding: 11px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+.compare tr:last-child td { border-bottom: 0; }
+.compare th { font-size: 12px; color: var(--text-2); font-weight: 600; vertical-align: bottom; }
+.compare th .when { display: block; color: var(--text); font-size: 14px; }
+.compare td:first-child, .compare th:first-child { text-align: left; color: var(--text-2); }
+.compare td.v { font-weight: 600; }
+.delta { font-size: 13px; }
+.delta.good { color: var(--green-2); }
+.delta.bad { color: #fca5a5; }
+.delta.flat { color: var(--text-2); }
+.small-note { font-size: 12px; margin-top: 10px; }

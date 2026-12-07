@@ -153,6 +153,7 @@
     "eco-applied": "Eco mode",
     "power-headroom": "Power headroom",
     "uncapped-fps": "Uncapped frame rate",
+    stutter: "Stutters",
     "high-idle-power": "High idle power",
     "no-headroom": "Already efficient",
     "no-fps-data": "No frame-rate data",
@@ -186,15 +187,30 @@
     // Hero
     const pct = s.est_savings_pct, watts = s.est_savings_w;
     const hero = el("section", { class: "ow-hero" });
-    const ecoRows = samples.filter((x) => x.power_limit_w != null && x.power_w != null);
+    // Split by what is measured, never by guessing what the game was showing:
+    // "near" = below twice the target FPS, "above" = at or above it.
+    const threshold = target * 2;
+    const withPower = samples.filter((x) => x.fps != null && x.power_w != null);
+    const near = withPower.filter((x) => x.fps < threshold);
+    const above = withPower.filter((x) => x.fps >= threshold);
     const avg = (rows, k) => rows.reduce((t, x) => t + x[k], 0) / rows.length;
-    if (s.eco && ecoRows.length) {
+    const ecoAbove = above.filter((x) => x.power_limit_w != null);
+    const ecoRows = withPower.filter((x) => x.power_limit_w != null);
+    const lows = s.pacing && (s.pacing.near_target || s.pacing.all);
+    if (s.eco && ecoRows.length && near.length) {
       // Eco sessions show what was measured with eco on; no guessed counterfactual.
-      const fpsRows = ecoRows.filter((x) => x.fps != null);
+      const parts = [el("b", { text: `Near your target, the GPU drew ${fmt(avg(near, "power_w"))} W ` }),
+        `at ${fmt(avg(near, "fps"))} FPS` + (lows ? ` (1% low ${fmt(lows.low1_fps)} FPS). ` : ". ")];
+      if (ecoAbove.length) {
+        parts.push(`When the frame rate ran above ${fmt(threshold)} FPS (often menus or loading screens), eco mode held the card at ` +
+          `${fmt(avg(ecoAbove, "power_w"))} W with a ${fmt(avg(ecoAbove, "power_limit_w"))} W limit, instead of up to ${fmt(s.eco.ceiling_w)} W. `);
+      }
+      parts.push(el("b", { text: "The original limit is back now." }));
+      hero.append(el("div", { class: "ow-big", text: `${fmt(avg(near, "power_w"))} W` }), el("p", {}, ...parts));
+    } else if (s.eco && ecoRows.length) {
       hero.append(el("div", { class: "ow-big", text: `${fmt(avg(ecoRows, "power_w"))} W` }),
         el("p", {}, el("b", { text: "Average draw while eco mode was limiting power, " }),
-          fpsRows.length ? `at ${fmt(avg(fpsRows, "fps"))} FPS against a ${fmt(target)} FPS target. ` : "",
-          `The limit averaged ${fmt(avg(ecoRows, "power_limit_w"))} W instead of ${fmt(s.eco.ceiling_w)} W. `,
+          `with a ${fmt(avg(ecoRows, "power_limit_w"))} W limit instead of ${fmt(s.eco.ceiling_w)} W. `,
           el("b", { text: "The original limit is back now." })));
     } else if (pct == null) {
       hero.append(el("div", { class: "ow-big muted", text: "–" }),
@@ -217,8 +233,10 @@
       ["Average power", fmt(s.avg_power_w), "W"],
       ["Peak power", fmt(s.max_power_w), "W"],
       ["Energy used", fmt(s.energy_wh, 2), "Wh"],
-      ["Average FPS", fmt(s.avg_fps), ""],
       ["Efficiency", fmt(s.fps_per_watt, 2), "FPS/W"],
+      ["Average FPS", fmt(s.avg_fps), ""],
+      ["1% low", fmt(lows && lows.low1_fps), "FPS"],
+      ["Stutters", fmt(lows && lows.stutters_per_min, 1), "/min"],
       ["Idle draw", fmt(s.idle_median_power_w), "W"],
     ];
     root.append(el("div", { class: "ow-tiles" },
@@ -250,7 +268,14 @@
         ref: minLimit ? { value: minLimit, label: "Driver min" } : null,
       }),
       el("p", { class: "ow-note", text: "The gap between the two lines is power spent on frames above your target." }),
-      lineChart({ title: "Frame rate", unit: "FPS", series: [{ name: "FPS", points: series(samples, "fps"), color: "var(--ow-s1)" }], ref: { value: target, label: `Target ${fmt(target)}` } }),
+      lineChart({
+        title: "Frame rate", unit: "FPS",
+        series: [{ name: "FPS", points: series(samples, "fps"), color: "var(--ow-s1)" }].concat(
+          samples.some((x) => x.frame_p99_ms)
+            ? [{ name: "1% low", points: samples.map((x) => [x.t, x.frame_p99_ms ? 1000 / x.frame_p99_ms : null]), color: "var(--ow-s2)", dashed: true }]
+            : []),
+        ref: { value: target, label: `Target ${fmt(target)}` },
+      }),
       lineChart({ title: "GPU utilisation", unit: "%", series: [{ name: "Utilisation", points: series(samples, "gpu_util_pct"), color: "var(--ow-s1)" }], yMax: 100 }),
       lineChart({ title: "Temperature", unit: "°C", series: [{ name: "Temperature", points: series(samples, "temp_c"), color: "var(--ow-s1)" }], yMin: null })
     );

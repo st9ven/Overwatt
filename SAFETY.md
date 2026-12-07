@@ -26,14 +26,14 @@ It changes that one setting and nothing else.
 
 | Rule | How it is guaranteed |
 |---|---|
-| **Opt-in, per session** | Off by default. The app asks for confirmation each time it is turned on; the CLI needs `--eco`. |
+| **Opt-in, per session** | Off by default. The app asks for confirmation each time it is turned on and switches it off again when the session ends; the CLI needs `--eco`. |
 | **One module, one setting** | *Enforced*: only `agent/src/control.rs` may change GPU state, and only through `set_power_management_limit`. Any other setter anywhere fails CI. |
 | **Lower only** | *Enforced*: every value is clamped to `[driver minimum, limit active before eco]`. Eco never raises the limit, so a limit you set elsewhere (for example in MSI Afterburner) is never exceeded. |
 | **Performance first** | *Enforced*: if FPS falls below the target, full power is restored on that same sample, and the limit that caused it becomes a floor for the rest of the session. Without a game presenting frames, the GPU runs at full power. |
 | **Gradual** | The limit is lowered at most once per second, in steps of 3 to 20 W; restoring is immediate. |
 | **One owner at a time** | *Enforced*: an operating-system lock lets only one eco session run, across the app and the CLI. A second one is refused instead of fighting over the limit. |
 | **Respects other tools** | *Enforced*: before every change and before restoring, eco checks that the limit is still the one it set. If another program, a driver reset or the user changed it, eco steps aside and leaves that value alone. |
-| **Escape hatch** | **Restore full power** button, and the global hotkey <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>, which works from inside any game. |
+| **Escape hatch** | **Restore full power** button, and the global hotkeys <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>, which work from inside any game. |
 | **Never touches** | Voltage, clocks, memory, fans, VBIOS, drivers, the registry or NVIDIA Control Panel profiles. |
 
 ### Nothing is permanent

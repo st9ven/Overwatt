@@ -129,9 +129,27 @@
           <div class="eyebrow">History</div>
           <h2>Past sessions</h2>
         </div>
-        <div class="actions"><button class="ghost" id="btn-folder">Open folder</button></div>
+        <div class="actions">
+          <button class="primary small" id="btn-compare" disabled title="Select two sessions to compare">Compare</button>
+          <button class="ghost" id="btn-folder">Open folder</button>
+        </div>
       </div>
+      <p class="muted hint-top">Tick two sessions to compare them, for example the same game with and without eco mode.</p>
       <div id="history-list" class="history"></div>
+    </section>
+
+    <!-- Compare -->
+    <section id="view-compare" class="view">
+      <div class="results-bar">
+        <div>
+          <div class="eyebrow">Compare</div>
+          <h2>Two sessions, side by side</h2>
+        </div>
+        <div class="actions"><button class="ghost" id="btn-compare-back">Back to history</button></div>
+      </div>
+      <p id="compare-note" class="callout" hidden></p>
+      <div class="card compare-card"><table id="compare-table" class="compare"></table></div>
+      <p class="muted small-note">Differences show the second session against the first. Green means better for power, smoothness or temperature; frame rate above your target is shown without judgement.</p>
     </section>
   </main>
 
@@ -143,7 +161,7 @@
         <li><b>Lower only.</b> Never above the limit you have now, never below the driver minimum.</li>
         <li><b>Performance first.</b> If FPS drops below your target, full power comes back instantly.</li>
         <li><b>Nothing permanent.</b> The original limit is restored when you stop, close Overwatt, or if it crashes. A restart also resets it.</li>
-        <li><b>Escape hatch.</b> <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd> restores full power from inside any game.</li>
+        <li><b>Escape hatch.</b> <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>E</kbd> (or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd>) restores full power from inside any game.</li>
         <li>Never touches voltage, clocks, fans, drivers or the BIOS.</li>
       </ul>
       <div class="modal-actions">

@@ -39,7 +39,9 @@
 2. Pulsa **Start session**, abre tu juego y juega de 5 a 10 minutos.
 3. Vuelve a Overwatt y pulsa **Stop & analyse**: verás cuántos vatios podrías ahorrar, gráficas de la sesión y avisos como un consumo alto en reposo.
 
-**Modo eco (opcional).** Actívalo antes de empezar: mientras el juego vaya muy por encima de tu objetivo, Overwatt baja el límite de potencia de la tarjeta; si los FPS bajan, devuelve toda la potencia al instante. Al terminar, o si algo falla, el límite original vuelve. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd> lo desactiva desde dentro de cualquier juego.
+**Modo eco (opcional).** Actívalo antes de empezar: mientras el juego vaya muy por encima de tu objetivo, Overwatt baja el límite de potencia de la tarjeta; si los FPS bajan, devuelve toda la potencia al instante. Al terminar, o si algo falla, el límite original vuelve. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> (o <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>) lo desactiva desde dentro de cualquier juego.
+
+Cada sesión muestra también el 1% low y los tirones (stutters) por minuto, para comprobar que ahorrar no te quitó fluidez. En **History** puedes marcar dos sesiones y compararlas lado a lado, por ejemplo el mismo juego con y sin modo eco.
 
 Las sesiones se guardan solo en tu PC (**History → Open folder** te lleva a ellas), y con **Save & share report** obtienes un informe HTML para compartir.
 

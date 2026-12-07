@@ -7,7 +7,7 @@
 use crate::analysis;
 use crate::control::PowerControl;
 use crate::eco::{Action, EcoController};
-use crate::frames::PresentMon;
+use crate::frames::{self, PresentMon};
 use crate::model::{Sample, Summary};
 use crate::telemetry::GpuSource;
 use std::fs::{self, File};
@@ -117,6 +117,7 @@ impl Recorder {
             let mut samples = Vec::new();
             let mut tick: u32 = 0;
             let mut eco_stats = None;
+            let mut frame_log = analysis::FrameLog::default();
             let outcome: Result<(), String> = loop {
                 if stop_t.load(Ordering::SeqCst) {
                     break Ok(());
@@ -129,9 +130,22 @@ impl Recorder {
                     break Ok(());
                 }
                 let mut s = source.sample(t);
-                if let Some((app, fps)) = presentmon.as_mut().and_then(PresentMon::current) {
-                    s.fps = Some(fps);
-                    s.app = Some(app);
+                let frame_times = match presentmon.as_mut().and_then(PresentMon::current) {
+                    Some(f) => {
+                        s.fps = Some(f.fps);
+                        s.app = Some(f.app);
+                        Some(f.frame_times)
+                    }
+                    None => source.simulated_frames(t, s.fps),
+                };
+                if let Some(p) = frame_times.as_deref().and_then(frames::pacing) {
+                    s.frames = Some(p.frames);
+                    s.frame_p99_ms = Some(p.p99_ms);
+                    s.stutters = Some(p.stutters);
+                    let near = s
+                        .fps
+                        .is_some_and(|f| f < cfg.target_fps * analysis::UNCAPPED_FACTOR);
+                    frame_log.add(frame_times.as_deref().unwrap_or_default(), p.stutters, near);
                 }
                 s.est_cap_w = analysis::sample_cap(&info, &s, cfg.target_fps);
                 if let Some((ctl, controller)) = eco.as_mut() {
@@ -199,6 +213,7 @@ impl Recorder {
             outcome?;
             log.flush().map_err(|e| e.to_string())?;
             let mut summary = analysis::summarize(info, &samples, cfg.target_fps);
+            analysis::add_pacing(&mut summary, &frame_log);
             if let Some(stats) = eco_stats {
                 analysis::add_eco(&mut summary, stats, &samples);
             }
