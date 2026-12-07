@@ -22,11 +22,23 @@
   "est_energy_saved_wh": 1.6702067817627209,
   "idle_median_power_w": 66.36,
   "top_app": "game.exe",
+  "uncapped": {
+    "threshold_fps": 120.0,
+    "share_pct": 66.66666666666667,
+    "avg_fps": 140.929,
+    "avg_power_w": 212.08666666666667,
+    "rest_avg_power_w": 149.78000000000003
+  },
   "findings": [
     {
       "severity": "opportunity",
       "code": "power-headroom",
       "message": "While gaming, your GPU averaged 119 FPS against a 60 FPS target. A power limit could save about 67 W (35%) with the same smoothness."
+    },
+    {
+      "severity": "opportunity",
+      "code": "uncapped-fps",
+      "message": "For 67% of the session the frame rate was above 120 FPS (141 FPS on average), more than twice your target, and the GPU drew 212 W against 150 W the rest of the time. Capping the frame rate (NVIDIA Control Panel > Max Frame Rate, or the game's own frame limit) removes this waste without changing what you see."
     },
     {
       "severity": "warning",

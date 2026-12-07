@@ -12,7 +12,7 @@
 //! margin is added on top, and the result can never go below the driver's
 //! minimum power limit, because that is the only knob Overwatt will ever use.
 
-use crate::model::{Finding, GpuInfo, Sample, Severity, Summary};
+use crate::model::{Finding, GpuInfo, Sample, Severity, Summary, UncappedStats};
 
 /// Share of the default power limit treated as baseline (memory, VRM, fans...).
 const STATIC_FRACTION: f64 = 0.15;
@@ -25,6 +25,40 @@ const LOAD_UTIL_PCT: u32 = 30;
 /// Idle draw above this many watts is reported as unusually high.
 const IDLE_HIGH_W: f64 = 40.0;
 const HOT_TEMP_C: f64 = 83.0;
+/// Frame rates at or above this multiple of the target count as "uncapped".
+const UNCAPPED_FACTOR: f64 = 2.0;
+/// Uncapped stretches are reported when they cover at least this share of the session...
+const UNCAPPED_MIN_SHARE_PCT: f64 = 10.0;
+/// ...and span at least this many samples.
+const UNCAPPED_MIN_SAMPLES: usize = 10;
+
+/// Split the samples with a known frame rate into "far above the target" and the
+/// rest. Works for any game: it relies only on measured FPS, power and the target.
+pub fn uncapped_stats(samples: &[Sample], target_fps: f64) -> Option<UncappedStats> {
+    let threshold_fps = target_fps * UNCAPPED_FACTOR;
+    // (fps, power) for every sample with a known frame rate.
+    type FpsPower = (f64, f64);
+    let with_fps: Vec<FpsPower> = samples
+        .iter()
+        .filter_map(|s| Some((s.fps?, s.power_w?)))
+        .collect();
+    let (above, rest): (Vec<FpsPower>, Vec<FpsPower>) =
+        with_fps.iter().partition(|(f, _)| *f >= threshold_fps);
+    if above.len() < UNCAPPED_MIN_SAMPLES {
+        return None;
+    }
+    let share_pct = 100.0 * above.len() as f64 / with_fps.len() as f64;
+    if share_pct < UNCAPPED_MIN_SHARE_PCT {
+        return None;
+    }
+    Some(UncappedStats {
+        threshold_fps,
+        share_pct,
+        avg_fps: mean(above.iter().map(|x| x.0))?,
+        avg_power_w: mean(above.iter().map(|x| x.1))?,
+        rest_avg_power_w: mean(rest.iter().map(|x| x.1)),
+    })
+}
 
 /// Power cap that would still deliver `target_fps`, clamped to driver limits.
 pub fn required_power_w(gpu: &GpuInfo, power_w: f64, fps: f64, target_fps: f64) -> f64 {
@@ -171,6 +205,33 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         );
     }
 
+    let uncapped = uncapped_stats(samples, target_fps);
+    if let Some(u) = &uncapped {
+        let cap_tip = "Capping the frame rate (NVIDIA Control Panel > Max Frame Rate, or the game's own \
+                       frame limit) removes this waste without changing what you see.";
+        let message = match u.rest_avg_power_w {
+            // Short stretches: typically menus and loading screens.
+            Some(rest) if u.share_pct < 50.0 => format!(
+                "During {:.0}% of the session the frame rate went above {:.0} FPS ({:.0} FPS on average) \
+                 and the GPU drew {:.0} W, against {:.0} W the rest of the time. This usually happens in \
+                 menus, loading screens or very light scenes that render without a frame limit. {cap_tip}",
+                u.share_pct, u.threshold_fps, u.avg_fps, u.avg_power_w, rest
+            ),
+            // Most of the session, but not all of it.
+            Some(rest) if u.share_pct < 90.0 => format!(
+                "For {:.0}% of the session the frame rate was above {:.0} FPS ({:.0} FPS on average), more \
+                 than twice your target, and the GPU drew {:.0} W against {:.0} W the rest of the time. {cap_tip}",
+                u.share_pct, u.threshold_fps, u.avg_fps, u.avg_power_w, rest
+            ),
+            _ => format!(
+                "The frame rate stayed above {:.0} FPS for almost the whole session ({:.0} FPS on average, \
+                 {:.0} W), more than twice your target. {cap_tip}",
+                u.threshold_fps, u.avg_fps, u.avg_power_w
+            ),
+        };
+        add(Severity::Opportunity, "uncapped-fps", message);
+    }
+
     if let Some(p) = idle_median_power_w.filter(|p| *p > IDLE_HIGH_W && idle_count >= 5) {
         add(
             Severity::Warning,
@@ -219,6 +280,7 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         est_energy_saved_wh: energy_wh(&savings),
         idle_median_power_w,
         top_app,
+        uncapped,
         findings,
         gpu,
     }
@@ -283,7 +345,12 @@ mod tests {
     #[test]
     fn low_load_inside_a_game_is_not_idle() {
         let mut samples: Vec<Sample> = (0..20)
-            .map(|t| Sample { t: t as f64, power_w: Some(19.0), gpu_util_pct: Some(3), ..Default::default() })
+            .map(|t| Sample {
+                t: t as f64,
+                power_w: Some(19.0),
+                gpu_util_pct: Some(3),
+                ..Default::default()
+            })
             .collect();
         samples.extend((20..60).map(|t| Sample {
             t: t as f64,
@@ -296,6 +363,85 @@ mod tests {
         let s = summarize(gpu(), &samples, 165.0);
         assert_eq!(s.idle_median_power_w, Some(19.0));
         assert!(!s.findings.iter().any(|f| f.code == "high-idle-power"));
+    }
+
+    fn fps_session(parts: &[(usize, f64, f64)]) -> Vec<Sample> {
+        let mut t = 0.0;
+        let mut out = Vec::new();
+        for &(n, fps, power) in parts {
+            for _ in 0..n {
+                out.push(Sample {
+                    t,
+                    power_w: Some(power),
+                    gpu_util_pct: Some(60),
+                    fps: Some(fps),
+                    app: Some("game.exe".into()),
+                    ..Default::default()
+                });
+                t += 0.5;
+            }
+        }
+        out
+    }
+
+    /// Modelled on a real Minecraft session: ~90 FPS while playing, 330–500 FPS in menus.
+    #[test]
+    fn uncapped_stretches_are_measured_against_the_target() {
+        let samples = fps_session(&[(200, 90.0, 110.0), (60, 400.0, 200.0), (200, 90.0, 110.0)]);
+        let u = uncapped_stats(&samples, 60.0).unwrap();
+        assert_eq!(u.threshold_fps, 120.0);
+        assert!((u.share_pct - 13.04).abs() < 0.1, "{}", u.share_pct);
+        assert_eq!(
+            (u.avg_fps, u.avg_power_w, u.rest_avg_power_w),
+            (400.0, 200.0, Some(110.0))
+        );
+        let s = summarize(gpu(), &samples, 60.0);
+        let f = s
+            .findings
+            .iter()
+            .find(|f| f.code == "uncapped-fps")
+            .unwrap();
+        assert!(f.message.contains("200 W, against 110 W"), "{}", f.message);
+    }
+
+    #[test]
+    fn same_rule_scales_with_any_target() {
+        // At a 165 FPS target, 300 FPS is not "far above"; at 60 FPS it is.
+        let samples = fps_session(&[(100, 300.0, 180.0), (100, 120.0, 150.0)]);
+        assert!(uncapped_stats(&samples, 165.0).is_none());
+        assert!(uncapped_stats(&samples, 60.0).is_some());
+    }
+
+    #[test]
+    fn brief_spikes_are_ignored() {
+        let samples = fps_session(&[(5, 900.0, 200.0), (300, 70.0, 120.0)]);
+        assert!(uncapped_stats(&samples, 60.0).is_none());
+    }
+
+    #[test]
+    fn whole_session_uncapped_has_its_own_message() {
+        let samples = fps_session(&[(100, 400.0, 210.0)]);
+        let s = summarize(gpu(), &samples, 60.0);
+        let f = s
+            .findings
+            .iter()
+            .find(|f| f.code == "uncapped-fps")
+            .unwrap();
+        assert!(
+            f.message.contains("almost the whole session"),
+            "{}",
+            f.message
+        );
+    }
+
+    #[test]
+    fn old_summaries_without_uncapped_still_load() {
+        let mut v =
+            serde_json::to_value(summarize(gpu(), &fps_session(&[(20, 70.0, 120.0)]), 60.0))
+                .unwrap();
+        v.as_object_mut().unwrap().remove("uncapped");
+        let back: Summary = serde_json::from_value(v).unwrap();
+        assert!(back.uncapped.is_none());
     }
 
     #[test]

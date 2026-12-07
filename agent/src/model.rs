@@ -57,6 +57,20 @@ pub struct Finding {
     pub message: String,
 }
 
+/// Time spent far above the target frame rate, compared with the rest of the session.
+/// Game-agnostic: it is derived only from measured FPS, power and the user's target.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UncappedStats {
+    /// FPS at or above this value counts as uncapped (a multiple of the target).
+    pub threshold_fps: f64,
+    /// Share of the samples with a known frame rate that were uncapped, 0–100.
+    pub share_pct: f64,
+    pub avg_fps: f64,
+    pub avg_power_w: f64,
+    /// Average power of the remaining samples; `None` if the whole session was uncapped.
+    pub rest_avg_power_w: Option<f64>,
+}
+
 /// Aggregated result of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
@@ -77,5 +91,9 @@ pub struct Summary {
     pub est_energy_saved_wh: Option<f64>,
     pub idle_median_power_w: Option<f64>,
     pub top_app: Option<String>,
+    /// Stretches where the frame rate went far above the target (see `analysis`).
+    /// `default` keeps sessions recorded by older versions loadable.
+    #[serde(default)]
+    pub uncapped: Option<UncappedStats>,
     pub findings: Vec<Finding>,
 }
