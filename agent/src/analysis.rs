@@ -166,7 +166,7 @@ pub fn add_pacing(summary: &mut Summary, log: &FrameLog) {
             code: "stutter".into(),
             message: format!(
                 "{} stutters ({:.1} per minute) were measured, frames that took more than twice as long as \
-                 the ones around them. The slowest 1% of frames ran at {:.0} FPS. Common causes: VRAM or RAM \
+                 the ones around them and fell below your target. The slowest 1% of frames ran at {:.0} FPS. Common causes: VRAM or RAM \
                  running out, shader compilation, background apps, or thermal throttling.",
                 focus.stutters, focus.stutters_per_min, focus.low1_fps
             ),
@@ -299,6 +299,21 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
                     "While gaming, your GPU averaged {:.0} FPS against a {target_fps:.0} FPS target. \
                      A power limit could save about {w:.0} W ({pct:.0}%) with the same smoothness.",
                     avg_fps.unwrap_or_default()
+                ),
+            );
+        } else if avg_loaded_power.is_some_and(|p| p <= gpu.min_power_limit_w * 1.1)
+            && avg_fps.is_some_and(|f| f >= target_fps * UNCAPPED_FACTOR)
+        {
+            // Power is already at the floor a power limit can reach, yet the frame
+            // rate is far above target: a frame cap is the only lever left.
+            add(
+                Severity::Info,
+                "at-power-floor",
+                format!(
+                    "The GPU already ran near the lowest power limit the driver allows ({:.0} W), so a power \
+                     limit cannot save more. The frame rate was still far above {target_fps:.0} FPS: a frame cap \
+                     is the way to save more.",
+                    gpu.min_power_limit_w
                 ),
             );
         } else {
@@ -592,6 +607,15 @@ mod tests {
         add_pacing(&mut s, &log);
         assert!(s.pacing.is_some());
         assert!(!s.findings.iter().any(|f| f.code == "stutter"));
+    }
+
+    /// Real session: eco mode held a 3060 Ti at ~103 W (driver minimum 100 W) while
+    /// Minecraft still ran at ~156 FPS against a 60 FPS target. "Nothing to save" was wrong.
+    #[test]
+    fn at_power_floor_points_to_a_frame_cap() {
+        let s = summarize(gpu(), &fps_session(&[(120, 156.0, 103.0)]), 60.0);
+        assert!(s.findings.iter().any(|f| f.code == "at-power-floor"));
+        assert!(!s.findings.iter().any(|f| f.code == "no-headroom"));
     }
 
     #[test]

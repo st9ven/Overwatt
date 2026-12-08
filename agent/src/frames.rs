@@ -99,7 +99,8 @@ pub struct Pacing {
     pub frames: u32,
     /// 99th-percentile frame time, in ms. `1000 / p99_ms` is the "1% low" frame rate.
     pub p99_ms: f64,
-    /// Frames that took more than twice the batch median and at least 4 ms longer.
+    /// Frames that took more than twice the batch median, at least 4 ms longer,
+    /// and longer than one frame at the target rate (so they actually fell below it).
     pub stutters: u32,
 }
 
@@ -119,16 +120,28 @@ pub fn quantile(v: &mut [f64], q: f64) -> Option<f64> {
 }
 
 /// Pacing of a batch of frame times (ms). Needs a few frames to be meaningful.
-pub fn pacing(frame_times: &[f64]) -> Option<Pacing> {
+///
+/// A hitch only counts as a stutter if that frame also took longer than one frame
+/// at `target_fps`: at 200 FPS, a frame that briefly runs at 100 FPS is not felt.
+pub fn pacing(frame_times: &[f64], target_fps: f64) -> Option<Pacing> {
     if frame_times.len() < 5 {
         return None;
     }
     let mut sorted = frame_times.to_vec();
     let median = quantile(&mut sorted, 0.5)?;
     let p99_ms = quantile(&mut sorted, 0.99)?;
+    let target_ms = if target_fps > 0.0 {
+        1000.0 / target_fps
+    } else {
+        0.0
+    };
     let stutters = frame_times
         .iter()
-        .filter(|ft| **ft > median * STUTTER_FACTOR && **ft - median >= STUTTER_MIN_EXTRA_MS)
+        .filter(|ft| {
+            **ft > median * STUTTER_FACTOR
+                && **ft - median >= STUTTER_MIN_EXTRA_MS
+                && **ft > target_ms
+        })
         .count() as u32;
     Some(Pacing {
         frames: frame_times.len() as u32,
@@ -278,7 +291,7 @@ mod tests {
 
     #[test]
     fn smooth_frames_have_no_stutters() {
-        let p = pacing(&[6.0, 6.1, 5.9, 6.0, 6.2, 6.0, 5.8, 6.1]).unwrap();
+        let p = pacing(&[6.0, 6.1, 5.9, 6.0, 6.2, 6.0, 5.8, 6.1], 60.0).unwrap();
         assert_eq!(p.stutters, 0);
         assert_eq!(p.frames, 8);
         assert!(p.p99_ms < 6.3);
@@ -290,7 +303,7 @@ mod tests {
         ft[10] = 25.0; // a visible hitch
         ft[50] = 40.0; // another one
         ft[70] = 9.0; // 1.5x: jitter, not a stutter
-        let p = pacing(&ft).unwrap();
+        let p = pacing(&ft, 60.0).unwrap();
         assert_eq!(p.stutters, 2);
         assert!(p.p99_ms >= 25.0, "p99 {}", p.p99_ms);
     }
@@ -300,12 +313,23 @@ mod tests {
         // 1 ms frames with a 2.5 ms one: more than 2x, but only 1.5 ms extra.
         let mut ft = vec![1.0; 50];
         ft[5] = 2.5;
-        assert_eq!(pacing(&ft).unwrap().stutters, 0);
+        assert_eq!(pacing(&ft, 60.0).unwrap().stutters, 0);
     }
 
     #[test]
     fn too_few_frames_give_no_pacing() {
-        assert!(pacing(&[6.0, 7.0]).is_none());
+        assert!(pacing(&[6.0, 7.0], 60.0).is_none());
+    }
+
+    #[test]
+    fn hitches_that_stay_above_the_target_are_not_stutters() {
+        // ~195 FPS with hitches to ~80 FPS: twice as slow, yet still above a 60 FPS target.
+        let mut ft = vec![5.1; 200];
+        ft[20] = 12.5;
+        ft[90] = 25.0; // this one falls below 60 FPS
+        assert_eq!(pacing(&ft, 60.0).unwrap().stutters, 1);
+        // With a 165 FPS target both are felt.
+        assert_eq!(pacing(&ft, 165.0).unwrap().stutters, 2);
     }
 
     #[test]

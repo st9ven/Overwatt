@@ -156,6 +156,7 @@
     stutter: "Stutters",
     "high-idle-power": "High idle power",
     "no-headroom": "Already efficient",
+    "at-power-floor": "Power limit at its floor",
     "no-fps-data": "No frame-rate data",
     hot: "High temperature",
     "vram-pressure": "VRAM pressure",

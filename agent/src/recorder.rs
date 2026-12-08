@@ -138,7 +138,10 @@ impl Recorder {
                     }
                     None => source.simulated_frames(t, s.fps),
                 };
-                if let Some(p) = frame_times.as_deref().and_then(frames::pacing) {
+                if let Some(p) = frame_times
+                    .as_deref()
+                    .and_then(|ft| frames::pacing(ft, cfg.target_fps))
+                {
                     s.frames = Some(p.frames);
                     s.frame_p99_ms = Some(p.p99_ms);
                     s.stutters = Some(p.stutters);
