@@ -7,12 +7,38 @@
   const $ = (id) => document.getElementById(id);
 
   const FPS_CHOICES = [30, 60, 75, 120, 144, 165, 240];
-  const state = { selected: [], target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, eco: false };
+  const state = { monitorHz: null, picked: false, selected: [], target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, eco: false };
 
   try {
+    // Only a target the user picked in this version overrides the monitor's refresh rate.
     const saved = Number(localStorage.getItem("overwatt.target"));
-    if (saved >= 10 && saved <= 1000) state.target = saved;
+    if (localStorage.getItem("overwatt.target.picked") === "1" && saved >= 10 && saved <= 1000) {
+      state.target = saved;
+      state.picked = true;
+    }
   } catch (_) { /* storage unavailable */ }
+
+  /* Refresh rate of the display showing this window, measured from animation frames.
+     Read-only: nothing about the display is queried through the system or changed. */
+  const COMMON_HZ = [60, 75, 90, 100, 120, 144, 165, 170, 175, 180, 200, 240, 280, 300, 360, 480, 500];
+  function detectRefreshHz() {
+    return new Promise((resolve) => {
+      if (document.hidden) return resolve(null);
+      const stamps = [];
+      const stop = setTimeout(() => resolve(null), 2000);
+      const tick = (t) => {
+        stamps.push(t);
+        if (stamps.length < 90) return requestAnimationFrame(tick);
+        clearTimeout(stop);
+        const d = stamps.slice(1).map((x, i) => x - stamps[i]).sort((a, b) => a - b);
+        const hz = 1000 / d[Math.floor(d.length / 2)];
+        if (!(hz >= 50 && hz <= 520)) return resolve(null);
+        const near = COMMON_HZ.find((c) => Math.abs(c - hz) / c < 0.04);
+        resolve(near || Math.round(hz));
+      };
+      requestAnimationFrame(tick);
+    });
+  }
 
   /* ---------- helpers ---------- */
   function toast(msg, isError) {
@@ -44,13 +70,26 @@
   function renderChips() {
     const box = $("fps-chips");
     box.replaceChildren();
-    const custom = !FPS_CHOICES.includes(state.target);
-    for (const f of FPS_CHOICES) {
+    const choices = [...FPS_CHOICES];
+    if (state.monitorHz && !choices.includes(state.monitorHz)) {
+      choices.push(state.monitorHz);
+      choices.sort((a, b) => a - b);
+    }
+    const custom = !choices.includes(state.target);
+    for (const f of choices) {
       const b = document.createElement("button");
       b.className = "chip";
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", String(f === state.target));
       b.textContent = `${f} FPS`;
+      if (f === state.monitorHz) {
+        b.classList.add("monitor");
+        b.title = "Your monitor's refresh rate";
+        const tag = document.createElement("span");
+        tag.className = "chip-tag";
+        tag.textContent = "monitor";
+        b.append(tag);
+      }
       b.onclick = () => setTarget(f);
       box.append(b);
     }
@@ -69,7 +108,11 @@
 
   function setTarget(f) {
     state.target = f;
-    try { localStorage.setItem("overwatt.target", String(f)); } catch (_) { /* ignore */ }
+    state.picked = true;
+    try {
+      localStorage.setItem("overwatt.target", String(f));
+      localStorage.setItem("overwatt.target.picked", "1");
+    } catch (_) { /* ignore */ }
     renderChips();
   }
 
@@ -469,4 +512,10 @@
 
   renderChips();
   loadStatus().then(() => show("home"));
+  detectRefreshHz().then((hz) => {
+    if (!hz) return;
+    state.monitorHz = hz;
+    if (!state.picked) state.target = hz;
+    renderChips();
+  });
 })();

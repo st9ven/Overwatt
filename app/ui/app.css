@@ -167,3 +167,6 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2)
 .delta.bad { color: #fca5a5; }
 .delta.flat { color: var(--text-2); }
 .small-note { font-size: 12px; margin-top: 10px; }
+
+.chip-tag { margin-left: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); font-weight: 500; }
+.chip[aria-checked="true"] .chip-tag { color: var(--green-2); }

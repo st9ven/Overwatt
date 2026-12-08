@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   summary and the HTML report, with a "1% low" line on the FPS chart and a finding when stutters are frequent.
 - **Compare sessions**: tick two sessions in History to see them side by side (power, energy per minute,
   FPS, 1% low, stutters, efficiency, temperature) with the difference between them.
+- The target frame rate starts at your monitor's refresh rate, measured from the app window's own animation
+  frames (nothing is queried or changed on the system). A target you pick yourself is remembered.
 - Second escape hotkey without function keys: Ctrl+Shift+Alt+E (Ctrl+Shift+F12 still works).
 
 ### Changed
