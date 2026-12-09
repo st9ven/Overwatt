@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "overwatt-report"
-version = "0.2.0"
+version = "0.3.0"
 authors = [{ name = "st9ven" }]
 description = "Turns Overwatt sessions into a self-contained HTML efficiency report."
 readme = "README.md"

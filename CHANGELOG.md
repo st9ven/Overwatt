@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Added
 - **Frame pacing**: every session now reports the 1% low frame rate and stutters per minute (a frame
   that takes more than twice the recent median, at least 4 ms longer, and drops below the target frame rate). Shown in the app, the CLI
@@ -19,6 +21,8 @@ All notable changes to this project are documented here. The format follows
   the same as no cap. Overwatt only recommends them; you set the cap yourself.
 - A note when the GPU runs at its limit while gaming, where frames queue up and the game can respond later.
 - Second escape hotkey without function keys: Ctrl+Shift+Alt+E (Ctrl+Shift+F12 still works).
+- HTML report (`overwatt-report` 0.3.0): 1% low and stutter tiles, a "1% low" line on the FPS chart, and
+  titles for the new findings.
 
 ### Changed
 - Efficiency now counts frames only up to the target (useful FPS per watt), so a capped session is no
