@@ -67,6 +67,7 @@ With **eco mode** on, Overwatt acts on it: it lowers the power limit while the g
 - **Savings model.** Per-sample estimate of the power needed for a target FPS, bounded by the driver's real limits. Reported as watts, percent and kWh per year.
 - **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game: no overlay, no DLL, no access to the game process.
 - **Frame pacing.** 1% low frame rate and stutters per minute for every session, so you can check that saving power did not cost smoothness.
+- **Frame cap advice.** When a game renders frames your monitor never shows, Overwatt suggests two caps with numbers: one for the most saving, and one that feels the same as no cap.
 - **Compare sessions.** Put two sessions side by side, for example the same game with and without eco mode, with the difference in power, FPS, 1% low and stutters.
 - **Uncapped stretches.** Finds the parts of a session where the frame rate ran far above your target (often menus and loading screens) and what they cost in watts. Game-agnostic: it uses only measured FPS, power and your target.
 - **Diagnostics.** High idle draw (with likely causes), thermals and VRAM pressure.
@@ -252,7 +253,8 @@ Not yet. Telemetry sits behind the `GpuSource` trait, so a new backend is a well
 - [x] **Eco mode**: hold the target FPS on less power, under the rules in [SAFETY.md](SAFETY.md)
 - [x] **Frame pacing**: 1% low and stutters per minute in every session
 - [x] **Compare sessions**: the same game with and without eco mode, side by side
-- [ ] **Smoother on less**: smart frame caps to cut latency and stutter while saving power
+- [x] **Frame cap advice**: two suggested caps per session, most saving and same feel
+- [ ] **Session frame cap** (opt-in): apply the suggested cap during a session and restore it afterwards
 - [ ] **Hybrid advisor**: move light apps to the CPU's integrated graphics
 - [ ] AMD and Linux backends
 - [ ] Community dataset of FPS per watt by GPU and game

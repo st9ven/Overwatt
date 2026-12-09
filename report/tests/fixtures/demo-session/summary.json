@@ -16,7 +16,7 @@
   "avg_temp_c": 62.25,
   "avg_gpu_util_pct": 66.7,
   "avg_fps": 118.61899999999999,
-  "fps_per_watt": 0.620010337658114,
+  "fps_per_watt": 0.3136143472756206,
   "est_savings_w": 67.36707699054003,
   "est_savings_pct": 35.212136463757815,
   "est_energy_saved_wh": 1.6702067817627209,
@@ -47,13 +47,8 @@
   "findings": [
     {
       "severity": "opportunity",
-      "code": "power-headroom",
-      "message": "While gaming, your GPU averaged 119 FPS against a 60 FPS target. A power limit could save about 67 W (35%) with the same smoothness."
-    },
-    {
-      "severity": "opportunity",
-      "code": "uncapped-fps",
-      "message": "For 67% of the session the frame rate was above 120 FPS (141 FPS on average), more than twice your target, and the GPU drew 212 W against 150 W the rest of the time. Capping the frame rate (NVIDIA Control Panel > Max Frame Rate, or the game's own frame limit) removes this waste without changing what you see."
+      "code": "frame-cap",
+      "message": "Your game averaged 119 FPS against a 60 FPS target, so the GPU rendered frames you never see. A frame cap removes them. 57 FPS: up to about 72 W less, steadier and cooler, +9.1 ms per frame. 110 FPS: up to about 17 W less and feels the same as no cap (+0.7 ms per frame). Set it in NVIDIA Control Panel > Manage 3D settings > Max Frame Rate. For competitive games you may prefer no cap."
     },
     {
       "severity": "warning",
@@ -63,7 +58,7 @@
     {
       "severity": "warning",
       "code": "stutter",
-      "message": "2 stutters (4.0 per minute) were measured, frames that took more than twice as long as the ones around them. The slowest 1% of frames ran at 69 FPS. Common causes: VRAM or RAM running out, shader compilation, background apps, or thermal throttling."
+      "message": "2 stutters (4.0 per minute) were measured, frames that took more than twice as long as the ones around them and fell below your target. The slowest 1% of frames ran at 69 FPS. Common causes: VRAM or RAM running out, shader compilation, background apps, or thermal throttling."
     }
   ]
 }

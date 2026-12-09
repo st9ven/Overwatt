@@ -59,7 +59,7 @@ def test_tolerates_truncated_last_line(session_dir: Path):
 def test_report_contents():
     html = render_html(load(FIXTURE))
     assert html.startswith("<!DOCTYPE html>")
-    assert "Power headroom" in html and "Uncapped frame rate" in html and "High idle power" in html
+    assert "Frame cap" in html and "162 FPS" not in html and "High idle power" in html
     assert html.count('<figure class="chart"') == 4
     assert "http://" not in html and "https://" not in html  # fully offline
 

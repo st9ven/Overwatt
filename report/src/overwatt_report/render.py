@@ -13,6 +13,8 @@ from .session import Session
 TITLES = {
     "eco-applied": "Eco mode",
     "power-headroom": "Power headroom",
+    "frame-cap": "Frame cap",
+    "gpu-bound": "GPU at its limit",
     "uncapped-fps": "Uncapped frame rate",
     "stutter": "Stutters",
     "high-idle-power": "High idle power",

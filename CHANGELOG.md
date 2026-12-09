@@ -14,11 +14,18 @@ All notable changes to this project are documented here. The format follows
   FPS, 1% low, stutters, efficiency, temperature) with the difference between them.
 - The target frame rate starts at your monitor's refresh rate, measured from the app window's own animation
   frames (nothing is queried or changed on the system). A target you pick yourself is remembered.
+- **Frame cap advice**: when a game runs well above the target, the results suggest two frame caps with
+  numbers: one just below the target for the most saving, and one that adds at most 1 ms per frame and feels
+  the same as no cap. Overwatt only recommends them; you set the cap yourself.
+- A note when the GPU runs at its limit while gaming, where frames queue up and the game can respond later.
 - Second escape hotkey without function keys: Ctrl+Shift+Alt+E (Ctrl+Shift+F12 still works).
 
 ### Changed
-- When the GPU already runs at the driver's minimum power limit but far above the target, the report now
-  says a frame cap is the remaining way to save, instead of "nothing to save".
+- Efficiency now counts frames only up to the target (useful FPS per watt), so a capped session is no
+  longer shown as less efficient than one rendering frames the monitor never shows.
+- Eco mode explains its trade-off: with less power the GPU works at full load, so the game can respond
+  slightly later. A frame cap is usually the better choice for fast-paced games.
+- When the GPU already runs at the driver's minimum power limit, the report no longer says "nothing to save".
 - The eco mode switch turns itself off when a session ends, so every eco session is a fresh, confirmed choice.
 - With eco mode, the headline separates time near your target from time far above it (twice the target or
   more), using only measured frame rate.

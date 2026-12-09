@@ -115,6 +115,8 @@ pub struct Summary {
     pub avg_temp_c: Option<f64>,
     pub avg_gpu_util_pct: Option<f64>,
     pub avg_fps: Option<f64>,
+    /// Useful frames per watt: frame rate counted only up to the target (frames
+    /// beyond it are never shown), divided by the average power while gaming.
     pub fps_per_watt: Option<f64>,
     /// Average watts that a power limit could have saved while staying at the target FPS.
     pub est_savings_w: Option<f64>,

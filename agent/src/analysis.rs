@@ -204,7 +204,9 @@ pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
                 code: "eco-applied".into(),
                 message: format!(
                     "Eco mode lowered the power limit during {share:.0}% of the time a game was running, to {avg_limit:.0} W on average \
-                     (from {:.0} W). {restores} The original limit was restored when the session ended.",
+                     (from {:.0} W). {restores} The original limit was restored when the session ended. With a lowered \
+                     limit the GPU works at full load, so the game can respond slightly later; for fast-paced games a \
+                     frame cap is usually the better trade.",
                     stats.ceiling_w
                 ),
             },
@@ -222,6 +224,60 @@ pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
         );
     }
     summary.eco = Some(stats);
+}
+
+/// Average frame rate this far above the target makes a frame cap worth suggesting.
+const FRAME_CAP_FACTOR: f64 = 1.2;
+/// Extra time per frame (ms) a cap may add and still feel the same as no cap.
+const SAME_FEEL_MS: f64 = 1.0;
+/// Average GPU load while gaming at which frames start to queue up.
+const GPU_BOUND_PCT: f64 = 95.0;
+
+/// Two frame caps worth suggesting for a session that ran well above its target:
+/// one just below the target (most saving) and, when the game ran fast enough, one
+/// that adds at most [`SAME_FEEL_MS`] per frame (saves less, feels the same).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapAdvice {
+    pub max_saving_fps: f64,
+    pub max_saving_w: f64,
+    pub max_saving_extra_ms: f64,
+    pub same_feel: Option<(f64, f64, f64)>,
+}
+
+pub fn cap_advice(
+    gpu: &GpuInfo,
+    with_fps: &[(f64, f64, f64)],
+    target_fps: f64,
+) -> Option<CapAdvice> {
+    let avg_fps = mean(with_fps.iter().map(|x| x.2))?;
+    if with_fps.len() < 20 || avg_fps < target_fps * FRAME_CAP_FACTOR {
+        return None;
+    }
+    // Watts a cap at `cap` FPS would remove, averaged over the gaming samples.
+    let saving = |cap: f64| {
+        mean(
+            with_fps
+                .iter()
+                .map(|&(_, p, f)| p - required_power_w(gpu, p, f, cap)),
+        )
+        .unwrap_or(0.0)
+    };
+    // A few frames below the refresh rate keeps variable refresh (G-SYNC/FreeSync) active.
+    let max_cap = (target_fps - 3.0).max(30.0).round();
+    let same_cap = (1000.0 / (1000.0 / avg_fps + SAME_FEEL_MS) / 5.0).ceil() * 5.0;
+    let same_feel = (same_cap >= max_cap + 15.0).then(|| {
+        (
+            same_cap,
+            saving(same_cap),
+            1000.0 / same_cap - 1000.0 / avg_fps,
+        )
+    });
+    Some(CapAdvice {
+        max_saving_fps: max_cap,
+        max_saving_w: saving(max_cap),
+        max_saving_extra_ms: 1000.0 / max_cap - 1000.0 / avg_fps,
+        same_feel,
+    })
 }
 
 pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
@@ -290,7 +346,30 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         });
     };
 
-    if let (Some(w), Some(pct)) = (est_savings_w, est_savings_pct) {
+    let caps = cap_advice(&gpu, &with_fps, target_fps);
+    if let Some(c) = caps {
+        // The game ran well above the target: a frame cap saves power without the
+        // extra latency of a power limit, which keeps the GPU at full load.
+        let mut message = format!(
+            "Your game averaged {:.0} FPS against a {target_fps:.0} FPS target, so the GPU rendered frames \
+             you never see. A frame cap removes them. {:.0} FPS: up to about {:.0} W less, steadier and cooler, \
+             +{:.1} ms per frame.",
+            avg_fps.unwrap_or_default(),
+            c.max_saving_fps,
+            c.max_saving_w,
+            c.max_saving_extra_ms.max(0.0)
+        );
+        if let Some((cap, w, ms)) = c.same_feel {
+            message.push_str(&format!(
+                " {cap:.0} FPS: up to about {w:.0} W less and feels the same as no cap (+{ms:.1} ms per frame)."
+            ));
+        }
+        message.push_str(
+            " Set it in NVIDIA Control Panel > Manage 3D settings > Max Frame Rate. For competitive games \
+             you may prefer no cap.",
+        );
+        add(Severity::Opportunity, "frame-cap", message);
+    } else if let (Some(w), Some(pct)) = (est_savings_w, est_savings_pct) {
         if pct >= 5.0 {
             add(
                 Severity::Opportunity,
@@ -299,21 +378,6 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
                     "While gaming, your GPU averaged {:.0} FPS against a {target_fps:.0} FPS target. \
                      A power limit could save about {w:.0} W ({pct:.0}%) with the same smoothness.",
                     avg_fps.unwrap_or_default()
-                ),
-            );
-        } else if avg_loaded_power.is_some_and(|p| p <= gpu.min_power_limit_w * 1.1)
-            && avg_fps.is_some_and(|f| f >= target_fps * UNCAPPED_FACTOR)
-        {
-            // Power is already at the floor a power limit can reach, yet the frame
-            // rate is far above target: a frame cap is the only lever left.
-            add(
-                Severity::Info,
-                "at-power-floor",
-                format!(
-                    "The GPU already ran near the lowest power limit the driver allows ({:.0} W), so a power \
-                     limit cannot save more. The frame rate was still far above {target_fps:.0} FPS: a frame cap \
-                     is the way to save more.",
-                    gpu.min_power_limit_w
                 ),
             );
         } else {
@@ -333,8 +397,35 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         );
     }
 
+    let avg_gaming_util = mean(
+        loaded
+            .iter()
+            .filter(|s| s.fps.is_some())
+            .filter_map(|s| s.gpu_util_pct.map(f64::from)),
+    );
+    if let (Some(u), Some(f)) = (avg_gaming_util, avg_fps)
+        && caps.is_none()
+        && u >= GPU_BOUND_PCT
+        && f >= target_fps * 0.8
+    {
+        add(
+            Severity::Info,
+            "gpu-bound",
+            format!(
+                "The GPU averaged {u:.0}% load while gaming. At its limit, frames wait in a queue and the \
+                     game can respond slightly later even at a good frame rate. Lowering one heavy setting a \
+                     little (render distance, shadows, resolution scale) gives it headroom."
+            ),
+        );
+    }
+
     let uncapped = uncapped_stats(samples, target_fps);
-    if let Some(u) = &uncapped {
+    // Short stretches (menus, loading screens) stay worth pointing out; a session
+    // that was mostly uncapped is already covered by the frame-cap advice.
+    if let Some(u) = uncapped
+        .as_ref()
+        .filter(|u| caps.is_none() || u.share_pct < 50.0)
+    {
         let cap_tip = "Capping the frame rate (NVIDIA Control Panel > Max Frame Rate, or the game's own \
                        frame limit) removes this waste without changing what you see.";
         let message = match u.rest_avg_power_w {
@@ -398,7 +489,7 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         energy_wh: energy_wh(&power),
         avg_temp_c,
         avg_gpu_util_pct: mean(samples.iter().filter_map(|s| s.gpu_util_pct.map(f64::from))),
-        fps_per_watt: avg_fps
+        fps_per_watt: mean(with_fps.iter().map(|x| x.2.min(target_fps)))
             .zip(avg_loaded_power)
             .filter(|(_, p)| *p > 0.0)
             .map(|(f, p)| f / p),
@@ -550,7 +641,8 @@ mod tests {
 
     #[test]
     fn whole_session_uncapped_has_its_own_message() {
-        let samples = fps_session(&[(100, 400.0, 210.0)]);
+        // Without enough gaming samples for frame-cap advice, the uncapped finding speaks.
+        let samples = fps_session(&[(15, 400.0, 210.0)]);
         let s = summarize(gpu(), &samples, 60.0);
         let f = s
             .findings
@@ -562,6 +654,10 @@ mod tests {
             "{}",
             f.message
         );
+        // With them, the frame-cap advice replaces it.
+        let s = summarize(gpu(), &fps_session(&[(100, 400.0, 210.0)]), 60.0);
+        assert!(s.findings.iter().any(|f| f.code == "frame-cap"));
+        assert!(!s.findings.iter().any(|f| f.code == "uncapped-fps"));
     }
 
     #[test]
@@ -614,8 +710,60 @@ mod tests {
     #[test]
     fn at_power_floor_points_to_a_frame_cap() {
         let s = summarize(gpu(), &fps_session(&[(120, 156.0, 103.0)]), 60.0);
-        assert!(s.findings.iter().any(|f| f.code == "at-power-floor"));
+        assert!(s.findings.iter().any(|f| f.code == "frame-cap"));
         assert!(!s.findings.iter().any(|f| f.code == "no-headroom"));
+    }
+
+    /// Real session: Minecraft at 250 FPS and 177 W on a 165 Hz monitor.
+    #[test]
+    fn frame_cap_offers_max_saving_and_same_feel() {
+        let samples = fps_session(&[(120, 250.0, 177.0)]);
+        let c = cap_advice(&gpu(), &fps_rows(&samples), 165.0).unwrap();
+        assert_eq!(c.max_saving_fps, 162.0);
+        assert!(c.max_saving_w > 20.0, "{c:?}");
+        assert!((c.max_saving_extra_ms - 2.17).abs() < 0.05, "{c:?}");
+        let (cap, w, ms) = c.same_feel.unwrap();
+        assert_eq!(cap, 200.0);
+        assert!(w > 0.0 && w < c.max_saving_w, "{c:?}");
+        assert!(ms <= 1.0, "{c:?}");
+        let s = summarize(gpu(), &samples, 165.0);
+        let f = s.findings.iter().find(|f| f.code == "frame-cap").unwrap();
+        assert!(
+            f.message.contains("162 FPS") && f.message.contains("200 FPS"),
+            "{}",
+            f.message
+        );
+    }
+
+    #[test]
+    fn no_frame_cap_advice_near_the_target() {
+        let samples = fps_session(&[(120, 170.0, 150.0)]);
+        assert!(cap_advice(&gpu(), &fps_rows(&samples), 165.0).is_none());
+    }
+
+    /// Real session: capped at 162 FPS, the GPU still ran near full load.
+    #[test]
+    fn gpu_bound_near_target_is_explained() {
+        let mut samples = fps_session(&[(120, 159.0, 148.0)]);
+        for s in &mut samples {
+            s.gpu_util_pct = Some(97);
+        }
+        let s = summarize(gpu(), &samples, 165.0);
+        assert!(s.findings.iter().any(|f| f.code == "gpu-bound"));
+    }
+
+    #[test]
+    fn efficiency_ignores_frames_beyond_the_target() {
+        let fast = summarize(gpu(), &fps_session(&[(60, 250.0, 177.0)]), 165.0);
+        let capped = summarize(gpu(), &fps_session(&[(60, 159.0, 148.0)]), 165.0);
+        assert!(capped.fps_per_watt.unwrap() > fast.fps_per_watt.unwrap());
+    }
+
+    fn fps_rows(samples: &[Sample]) -> Vec<(f64, f64, f64)> {
+        samples
+            .iter()
+            .filter_map(|s| Some((s.t, s.power_w?, s.fps?)))
+            .collect()
     }
 
     #[test]
@@ -637,7 +785,7 @@ mod tests {
         let samples: Vec<Sample> = (0..120).map(|t| src.sample(t as f64)).collect();
         let s = summarize(src.info(), &samples, 60.0);
         let codes: Vec<&str> = s.findings.iter().map(|f| f.code.as_str()).collect();
-        assert!(codes.contains(&"power-headroom"), "{codes:?}");
+        assert!(codes.contains(&"frame-cap"), "{codes:?}");
         assert!(codes.contains(&"high-idle-power"), "{codes:?}");
         assert!(s.est_savings_pct.unwrap() > 20.0);
         assert_eq!(s.top_app.as_deref(), Some("game.exe"));

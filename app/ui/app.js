@@ -430,7 +430,7 @@
     ["Average FPS", (s) => s.avg_fps, 0, "", 0],
     ["1% low", (s) => lowsOf(s) && lowsOf(s).low1_fps, 0, "FPS", 1],
     ["Stutters per minute", (s) => lowsOf(s) && lowsOf(s).stutters_per_min, 1, "", -1],
-    ["Efficiency", (s) => s.fps_per_watt, 2, "FPS/W", 1],
+    ["Efficiency (useful FPS per watt)", (s) => s.fps_per_watt, 2, "FPS/W", 1],
     ["Average temperature", (s) => s.avg_temp_c, 0, "°C", -1],
   ];
 
