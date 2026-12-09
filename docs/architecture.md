@@ -83,6 +83,29 @@ closes if Overwatt dies, a recovery file read on next launch (`%LOCALAPPDATA%\Ov
 driver itself on reboot. Samples record the applied limit as `power_limit_w`; summaries carry
 `eco` statistics.
 
+
+## Performance mode
+
+`perf.rs` decides and `control.rs` acts, with `Direction::Raise` fixed when the control is
+created (eco uses `Direction::Lower`; the recorder picks the controller from the direction, so the
+two can never be mixed). Per sample:
+
+| Condition | Action |
+|---|---|
+| Temperature unreadable | Normal limit |
+| `temp ≥ 80 °C` | Normal limit at once; no raise for 60 s and until `temp ≤ 74 °C` |
+| No game presenting frames | Normal limit |
+| Otherwise | Driver maximum (`power_management_limit_constraints().max_limit`) |
+
+Recovery, the watchdog, the lock and "step aside" are shared with eco mode: the recovery record
+stores the original limit, and a raised limit is undone exactly like a lowered one.
+
+## PC checkup
+
+`analysis::checkup` reads only what the driver reports with every sample: GPU load, throttle
+reasons (`SW_POWER_CAP`, thermal and hardware slowdown) and the current PCIe link, compared with
+`max_pcie_link_gen/width` (the fastest link the card and the system support together).
+
 ## Uncapped stretches
 
 Samples with a known frame rate are split at `2 × target FPS`. If at least 10% of them

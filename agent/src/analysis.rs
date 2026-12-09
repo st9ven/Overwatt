@@ -17,6 +17,7 @@ use crate::frames::quantile;
 use crate::model::{
     Finding, GpuInfo, PacingStats, PacingSummary, Sample, Severity, Summary, UncappedStats,
 };
+use crate::perf::{PERF_TEMP_LIMIT_C, PerfStats};
 
 /// Share of the default power limit treated as baseline (memory, VRM, fans...).
 const STATIC_FRACTION: f64 = 0.15;
@@ -179,6 +180,207 @@ pub fn add_pacing(summary: &mut Summary, log: &FrameLog) {
 }
 
 /// Attach eco-mode statistics and an explanatory finding to a summary.
+/// Share of gaming samples at which a CPU-bound game counts as limited by the GPU
+/// instead: below this average load, the GPU was waiting for the rest of the PC.
+const CPU_BOUND_UTIL_PCT: f64 = 80.0;
+
+/// Read-only checks of how the PC ran the game, from data the driver already reports:
+/// what limited the frame rate, heat slowdowns and the PCIe link. Each one says what
+/// to look at; Overwatt changes none of it.
+pub fn checkup(gpu: &GpuInfo, samples: &[Sample]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut add = |severity, code: &str, message: String| {
+        out.push(Finding {
+            severity,
+            code: code.into(),
+            message,
+        })
+    };
+    let gaming: Vec<&Sample> = samples.iter().filter(|s| s.fps.is_some()).collect();
+    if gaming.len() < 20 {
+        return out;
+    }
+    let share = |hit: usize, of: usize| 100.0 * hit as f64 / of.max(1) as f64;
+
+    // Limited by the processor: low GPU load while the frame rate moves freely
+    // (a frame cap or V-Sync also lowers the load, but pins the frame rate).
+    let utils: Vec<f64> = gaming
+        .iter()
+        .filter_map(|s| s.gpu_util_pct.map(f64::from))
+        .collect();
+    let mut fps: Vec<f64> = gaming.iter().filter_map(|s| s.fps).collect();
+    let free = quantile(&mut fps, 0.95).is_some_and(|top| {
+        let pinned = fps
+            .iter()
+            .filter(|f| (top - **f).abs() <= top * 0.03)
+            .count();
+        share(pinned, fps.len()) < 60.0
+    });
+    if let Some(u) = mean(utils.iter().copied()).filter(|u| *u < CPU_BOUND_UTIL_PCT)
+        && utils.len() >= 20
+        && free
+    {
+        add(
+            Severity::Info,
+            "cpu-bound",
+            format!(
+                "The GPU averaged only {u:.0}% load while gaming: it was waiting for the processor or the \
+                 game engine, not the other way round. More GPU power or lower graphics settings will barely \
+                 raise FPS here. What helps: closing heavy background apps and lowering settings that load the \
+                 processor (view or simulation distance, crowds, physics)."
+            ),
+        );
+    }
+
+    // Held back by the power limit, measured on samples with the normal limit.
+    let normal: Vec<&Sample> = gaming
+        .iter()
+        .copied()
+        .filter(|s| s.power_limit_w.is_none() && s.power_capped.is_some())
+        .collect();
+    let capped = normal
+        .iter()
+        .filter(|s| s.power_capped == Some(true))
+        .count();
+    if normal.len() >= 20
+        && share(capped, normal.len()) >= 50.0
+        && gpu.max_power_limit_w >= gpu.enforced_power_limit_w + 2.0
+    {
+        add(
+            Severity::Info,
+            "power-limited",
+            format!(
+                "The GPU was held back by its power limit during {:.0}% of the time a game was running. \
+                 Performance mode can raise the limit from {:.0} W to {:.0} W, the most the driver allows for \
+                 this card, for one session; expect a few percent more FPS at most, with more heat and noise.",
+                share(capped, normal.len()),
+                gpu.enforced_power_limit_w,
+                gpu.max_power_limit_w
+            ),
+        );
+    }
+
+    // Slowing down because of heat.
+    let thermal: Vec<&Sample> = gaming
+        .iter()
+        .copied()
+        .filter(|s| s.thermal_throttled.is_some())
+        .collect();
+    let hot = thermal
+        .iter()
+        .filter(|s| s.thermal_throttled == Some(true))
+        .count();
+    if thermal.len() >= 20 && share(hot, thermal.len()) >= 5.0 {
+        add(
+            Severity::Warning,
+            "thermal-throttle",
+            format!(
+                "The GPU slowed itself down because of heat during {:.0}% of the time a game was running. \
+                 That costs FPS. Check the case airflow and clean dust from the card and its fans.",
+                share(hot, thermal.len())
+            ),
+        );
+    }
+
+    // PCIe link slower than the card and the PC support (measured under load: the
+    // link drops at idle on purpose).
+    let top_gen = gaming.iter().filter_map(|s| s.pcie_gen).max();
+    let top_width = gaming.iter().filter_map(|s| s.pcie_width).max();
+    if let (Some(g), Some(w), Some(max_g), Some(max_w)) =
+        (top_gen, top_width, gpu.max_pcie_gen, gpu.max_pcie_width)
+        && (g < max_g || w < max_w)
+    {
+        add(
+            Severity::Warning,
+            "pcie-link",
+            format!(
+                "While gaming the graphics card ran on PCIe Gen {g} x{w}, but it and this PC support Gen {max_g} \
+                 x{max_w}. Check that the card sits in the top full-length slot, that a riser cable is not \
+                 limiting it, and the PCIe setting in the BIOS."
+            ),
+        );
+    }
+    out
+}
+
+/// Describe what performance mode did, honestly: including when the extra power
+/// was not used because something else (often the processor) limited the game.
+pub fn add_performance(summary: &mut Summary, stats: PerfStats, samples: &[Sample]) {
+    let gaming: Vec<&Sample> = samples.iter().filter(|s| s.fps.is_some()).collect();
+    let raised: Vec<&Sample> = gaming
+        .iter()
+        .copied()
+        .filter(|s| s.power_limit_w.is_some_and(|l| l > stats.normal_w))
+        .collect();
+    let normal: Vec<&Sample> = gaming
+        .iter()
+        .copied()
+        .filter(|s| !s.power_limit_w.is_some_and(|l| l > stats.normal_w))
+        .collect();
+    let mut parts = Vec::new();
+    if stats.raised_w < stats.normal_w + 2.0 {
+        parts.push(format!(
+            "Performance mode changed nothing: the driver does not allow this card more than its current \
+             {:.0} W.",
+            stats.normal_w
+        ));
+    } else if raised.is_empty() {
+        parts.push(if stats.max_temp_c.is_some_and(|t| t >= PERF_TEMP_LIMIT_C) {
+            format!(
+                "Performance mode kept the normal limit: the GPU was already at {PERF_TEMP_LIMIT_C:.0} °C or more."
+            )
+        } else {
+            "Performance mode kept the normal limit: no game was presenting frames.".to_string()
+        });
+    } else {
+        let share = 100.0 * raised.len() as f64 / gaming.len().max(1) as f64;
+        parts.push(format!(
+            "Performance mode raised the power limit from {:.0} W to {:.0} W (the most the driver allows for \
+             this card) during {share:.0}% of the time a game was running.",
+            stats.normal_w, stats.raised_w
+        ));
+        let avg_power = mean(raised.iter().filter_map(|s| s.power_w));
+        if avg_power.is_some_and(|p| p < stats.normal_w * 0.95) {
+            parts.push(format!(
+                "The GPU drew {:.0} W on average, below even the normal limit, so the extra power went unused: \
+                 this game is limited by something else, often the processor.",
+                avg_power.unwrap_or_default()
+            ));
+        }
+        let fps = |v: &[&Sample]| mean(v.iter().filter_map(|s| s.fps));
+        if raised.len() >= 10
+            && normal.len() >= 10
+            && let (Some(a), Some(b)) = (fps(&raised), fps(&normal))
+        {
+            parts.push(format!(
+                "Average frame rate: {a:.0} FPS with the raised limit, {b:.0} FPS with the normal one."
+            ));
+        }
+    }
+    if stats.thermal_restores > 0 {
+        parts.push(format!(
+            "The GPU reached {PERF_TEMP_LIMIT_C:.0} °C {} time{}; each time the normal limit came back at once.",
+            stats.thermal_restores,
+            if stats.thermal_restores == 1 { "" } else { "s" }
+        ));
+    }
+    if let Some(t) = stats.max_temp_c {
+        parts.push(format!("Highest temperature: {t:.0} °C."));
+    }
+    if stats.changes > 0 {
+        parts.push("The normal limit was restored when the session ended.".to_string());
+    }
+    summary.findings.insert(
+        0,
+        Finding {
+            severity: Severity::Info,
+            code: "performance-applied".into(),
+            message: parts.join(" "),
+        },
+    );
+    summary.performance = Some(stats);
+}
+
 pub fn add_eco(summary: &mut Summary, stats: EcoStats, samples: &[Sample]) {
     let lowered: Vec<&Sample> = samples
         .iter()
@@ -419,6 +621,10 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         );
     }
 
+    for f in checkup(&gpu, samples) {
+        add(f.severity, &f.code, f.message);
+    }
+
     let uncapped = uncapped_stats(samples, target_fps);
     // Short stretches (menus, loading screens) stay worth pointing out; a session
     // that was mostly uncapped is already covered by the frame-cap advice.
@@ -501,6 +707,7 @@ pub fn summarize(gpu: GpuInfo, samples: &[Sample], target_fps: f64) -> Summary {
         top_app,
         uncapped,
         eco: None,
+        performance: None,
         pacing: None,
         findings,
         gpu,
@@ -757,6 +964,55 @@ mod tests {
         let fast = summarize(gpu(), &fps_session(&[(60, 250.0, 177.0)]), 165.0);
         let capped = summarize(gpu(), &fps_session(&[(60, 159.0, 148.0)]), 165.0);
         assert!(capped.fps_per_watt.unwrap() > fast.fps_per_watt.unwrap());
+    }
+
+    fn codes(gpu: &GpuInfo, samples: &[Sample]) -> Vec<String> {
+        checkup(gpu, samples).into_iter().map(|f| f.code).collect()
+    }
+
+    /// Real session: Minecraft between 160 and 270 FPS with the GPU at 50-75% load.
+    #[test]
+    fn checkup_spots_a_processor_limited_game() {
+        let mut samples = fps_session(&[(30, 180.0, 165.0), (30, 250.0, 175.0)]);
+        for (i, s) in samples.iter_mut().enumerate() {
+            s.gpu_util_pct = Some(55 + (i % 20) as u32);
+        }
+        assert!(codes(&gpu(), &samples).contains(&"cpu-bound".to_string()));
+        // A frame cap also lowers the load, but pins the frame rate: not the processor.
+        for s in &mut samples {
+            s.fps = Some(162.0);
+        }
+        assert!(!codes(&gpu(), &samples).contains(&"cpu-bound".to_string()));
+    }
+
+    #[test]
+    fn checkup_power_limit_heat_and_pcie() {
+        let mut samples = fps_session(&[(40, 120.0, 224.0)]);
+        for s in &mut samples {
+            s.gpu_util_pct = Some(99);
+            s.power_capped = Some(true);
+            s.thermal_throttled = Some((s.t as u32).is_multiple_of(4));
+            s.pcie_gen = Some(4);
+            s.pcie_width = Some(8);
+        }
+        let c = codes(&gpu(), &samples);
+        assert!(c.contains(&"power-limited".to_string()), "{c:?}");
+        assert!(c.contains(&"thermal-throttle".to_string()), "{c:?}");
+        assert!(c.contains(&"pcie-link".to_string()), "{c:?}");
+        // Full x16 link and no heat slowdown: nothing to report there.
+        for s in &mut samples {
+            s.thermal_throttled = Some(false);
+            s.pcie_width = Some(16);
+        }
+        let c = codes(&gpu(), &samples);
+        assert!(
+            !c.contains(&"thermal-throttle".to_string()) && !c.contains(&"pcie-link".to_string())
+        );
+        // Samples with a mode-changed limit do not count as held back by the normal one.
+        for s in &mut samples {
+            s.power_limit_w = Some(150.0);
+        }
+        assert!(!codes(&gpu(), &samples).contains(&"power-limited".to_string()));
     }
 
     fn fps_rows(samples: &[Sample]) -> Vec<(f64, f64, f64)> {

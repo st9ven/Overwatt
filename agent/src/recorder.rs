@@ -2,13 +2,15 @@
 //!
 //! A [`Recorder`] samples the GPU on a background thread, writes every sample
 //! to `samples.jsonl` as it goes (so a crash never loses a session) and returns
-//! the summary when stopped. It only ever *reads* the GPU.
+//! the summary when stopped. It only ever *reads* the GPU; eco and performance
+//! mode change the power limit through [`crate::control`] and nothing else.
 
 use crate::analysis;
-use crate::control::PowerControl;
-use crate::eco::{Action, EcoController};
+use crate::control::{Direction, PowerControl};
+use crate::eco::{Action, EcoController, EcoStats};
 use crate::frames::{self, PresentMon};
 use crate::model::{Sample, Summary};
+use crate::perf::{PerfController, PerfStats};
 use crate::telemetry::GpuSource;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -44,10 +46,62 @@ pub struct LiveState {
     pub finished: bool,
     /// Non-fatal problems, e.g. PresentMon could not be started.
     pub warnings: Vec<String>,
-    /// Eco mode is on for this session (it can be switched off while recording).
+    /// Eco or performance mode is on for this session (it can be switched off while
+    /// recording). The name is kept for compatibility with the desktop app.
     pub eco_active: bool,
-    /// Power limit eco mode currently applies, when it is lowered.
+    /// Power limit the mode currently applies, when it differs from the normal one.
     pub eco_limit_w: Option<f64>,
+    /// `"eco"` or `"performance"` while a mode is on.
+    pub mode: Option<&'static str>,
+}
+
+/// The mode deciding the power limit, chosen by the control's [`Direction`].
+enum Mode {
+    Eco(EcoController),
+    Performance(PerfController),
+}
+
+enum ModeStats {
+    Eco(EcoStats),
+    Performance(PerfStats),
+}
+
+impl Mode {
+    fn new(ctl: &dyn PowerControl, target_fps: f64) -> Self {
+        match ctl.direction() {
+            Direction::Lower => Mode::Eco(EcoController::new(target_fps, ctl.limits())),
+            Direction::Raise => Mode::Performance(PerfController::new(ctl.limits())),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Mode::Eco(_) => "eco",
+            Mode::Performance(_) => "performance",
+        }
+    }
+
+    fn update(&mut self, t: f64, s: &Sample) -> Action {
+        match self {
+            Mode::Eco(c) => c.update(t, s.fps, s.power_w),
+            Mode::Performance(c) => c.update(t, s.fps, s.temp_c.map(f64::from)),
+        }
+    }
+
+    /// Limit applied right now, if it differs from the normal one.
+    fn changed_w(&self) -> Option<f64> {
+        match self {
+            Mode::Eco(c) => c.is_lowered().then(|| c.current_w()),
+            Mode::Performance(c) => c.is_raised().then(|| c.current_w()),
+        }
+    }
+
+    fn stats(&self) -> ModeStats {
+        match self {
+            Mode::Eco(c) => ModeStats::Eco(c.stats().clone()),
+            Mode::Performance(c) => ModeStats::Performance(c.stats().clone()),
+        }
+    }
 }
 
 /// Result of a finished session.
@@ -68,8 +122,9 @@ pub struct Recorder {
 
 impl Recorder {
     /// Create the session folder and start sampling on a background thread.
-    /// `eco`, when given, enables eco mode: the recorder lowers the power limit
-    /// through it and always restores the original limit when the session ends.
+    /// `eco`, when given, enables a power mode chosen by its [`Direction`]: eco mode
+    /// lowers the power limit, performance mode raises it within the driver's range.
+    /// The original limit is always restored when the session ends.
     pub fn start(
         mut source: Box<dyn GpuSource + Send>,
         cfg: RecorderConfig,
@@ -105,11 +160,12 @@ impl Recorder {
         let eco_off = Arc::new(AtomicBool::new(false));
         let (stop_t, live_t, eco_off_t) = (stop.clone(), live.clone(), eco_off.clone());
         let mut eco = eco.map(|ctl| {
-            let controller = EcoController::new(cfg.target_fps, ctl.limits());
+            let controller = Mode::new(ctl.as_ref(), cfg.target_fps);
             (ctl, controller)
         });
         if let Ok(mut l) = live.lock() {
             l.eco_active = eco.is_some();
+            l.mode = eco.as_ref().map(|(_, m)| m.name());
         }
         let handle = thread::spawn(move || {
             let info = source.info();
@@ -154,22 +210,25 @@ impl Recorder {
                 if let Some((ctl, controller)) = eco.as_mut() {
                     if eco_off_t.load(Ordering::SeqCst) {
                         restore_or_warn(ctl.as_mut(), &live_t);
-                        eco_stats = Some(controller.stats().clone());
+                        eco_stats = Some(controller.stats());
                         eco = None;
                     } else {
-                        let result = match controller.update(t, s.fps, s.power_w) {
+                        let result = match controller.update(t, &s) {
                             Action::Set(w) => ctl.apply_limit_w(w),
                             Action::Restore => ctl.restore(),
                             Action::None => Ok(()),
                         };
                         if let Err(e) = result {
                             // Never keep running in an uncertain state: restore and stop eco.
-                            push_warning(&live_t, format!("Eco mode turned off: {e}"));
+                            push_warning(
+                                &live_t,
+                                format!("{} mode turned off: {e}", controller.name()),
+                            );
                             restore_or_warn(ctl.as_mut(), &live_t);
-                            eco_stats = Some(controller.stats().clone());
+                            eco_stats = Some(controller.stats());
                             eco = None;
-                        } else if controller.is_lowered() {
-                            s.power_limit_w = Some(controller.current_w());
+                        } else {
+                            s.power_limit_w = controller.changed_w();
                         }
                     }
                 }
@@ -184,6 +243,7 @@ impl Recorder {
                     l.latest = Some(s.clone());
                     l.samples += 1;
                     l.eco_active = eco.is_some();
+                    l.mode = eco.as_ref().map(|(_, m)| m.name());
                     l.eco_limit_w = s.power_limit_w;
                 }
                 samples.push(s);
@@ -206,19 +266,24 @@ impl Recorder {
             // The session is over: the original power limit comes back first.
             if let Some((mut ctl, controller)) = eco.take() {
                 restore_or_warn(ctl.as_mut(), &live_t);
-                eco_stats = Some(controller.stats().clone());
+                eco_stats = Some(controller.stats());
             }
             if let Ok(mut l) = live_t.lock() {
                 l.finished = true;
                 l.eco_active = false;
+                l.mode = None;
                 l.eco_limit_w = None;
             }
             outcome?;
             log.flush().map_err(|e| e.to_string())?;
             let mut summary = analysis::summarize(info, &samples, cfg.target_fps);
             analysis::add_pacing(&mut summary, &frame_log);
-            if let Some(stats) = eco_stats {
-                analysis::add_eco(&mut summary, stats, &samples);
+            match eco_stats {
+                Some(ModeStats::Eco(stats)) => analysis::add_eco(&mut summary, stats, &samples),
+                Some(ModeStats::Performance(stats)) => {
+                    analysis::add_performance(&mut summary, stats, &samples)
+                }
+                None => {}
             }
             let json = serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
             fs::write(dir.join("summary.json"), json).map_err(|e| e.to_string())?;
@@ -331,6 +396,34 @@ mod tests {
             .count();
         assert_eq!(lines, 120);
         assert!(res.summary.est_savings_pct.unwrap() > 20.0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn performance_raises_within_driver_range_and_always_restores() {
+        let dir = tmp("perf");
+        let (src, ctl) = DemoSource::with_control(Direction::Raise);
+        let probe = ctl.clone();
+        let rec = Recorder::start(
+            Box::new(src),
+            cfg(&dir, Some(120.0)),
+            Some(Box::new(ctl)),
+            |_| {},
+        )
+        .unwrap();
+        let res = rec.wait().unwrap();
+        assert_eq!(probe.current_limit(), None, "restored at the end");
+        let perf = res.summary.performance.as_ref().expect("performance stats");
+        assert!(perf.changes > 0);
+        assert_eq!(perf.raised_w, 248.0);
+        // Raised only while a game presented frames, never above the driver maximum.
+        for s in &res.samples {
+            if let Some(l) = s.power_limit_w {
+                assert!(s.fps.is_some() && l <= 248.0, "{s:?}");
+            }
+        }
+        assert!(res.samples.iter().any(|s| s.power_limit_w == Some(248.0)));
+        assert_eq!(res.summary.findings[0].code, "performance-applied");
         let _ = fs::remove_dir_all(dir);
     }
 

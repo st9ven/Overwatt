@@ -6,6 +6,7 @@ pub mod control;
 pub mod eco;
 pub mod frames;
 pub mod model;
+pub mod perf;
 pub mod recorder;
 pub mod telemetry;
 

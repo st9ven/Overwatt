@@ -170,3 +170,18 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-2)
 
 .chip-tag { margin-left: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); font-weight: 500; }
 .chip[aria-checked="true"] .chip-tag { color: var(--green-2); }
+
+/* Session mode picker */
+.mode-picker { margin: 0 0 14px; }
+.mode-label { font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 4px; }
+.segmented button { background: transparent; border: 0; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600; padding: 9px 6px; border-radius: 9px; cursor: pointer; }
+.segmented button:hover { color: var(--text); }
+.segmented button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+.segmented button[data-mode="eco"][aria-checked="true"] { color: var(--green-2); }
+.segmented button[data-mode="performance"][aria-checked="true"] { color: #fbbf24; }
+.segmented button:focus-visible { outline: 2px solid var(--green-2); outline-offset: 1px; }
+.mode-desc { font-size: 12px; margin: 8px 2px 0; min-height: 32px; }
+.badge.perf { color: #1a1200; background: #fbbf24; border-color: #fbbf24; font-weight: 600; }
+.eco-bar.perf { background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.35); }
+.eco-bar.perf .eco-dot { background: #fbbf24; }

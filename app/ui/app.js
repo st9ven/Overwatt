@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
 
   const FPS_CHOICES = [30, 60, 75, 120, 144, 165, 240];
-  const state = { monitorHz: null, picked: false, selected: [], target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, eco: false };
+  const state = { monitorHz: null, picked: false, selected: [], target: 60, status: null, session: null, liveTimer: null, idleTimer: null, history: [], startedAt: 0, demo: false, mode: "measure" };
 
   try {
     // Only a target the user picked in this version overrides the monitor's refresh rate.
@@ -124,7 +124,7 @@
     }
     const s = state.status;
     $("version").textContent = s.version ? `Overwatt ${s.version}` : "Overwatt";
-    if (s.recovered_w) toast(`An earlier eco session did not end cleanly. The power limit was restored to ${fmt(s.recovered_w)} W.`);
+    if (s.recovered_w) toast(`An earlier session did not end cleanly. The power limit was restored to ${fmt(s.recovered_w)} W.`);
     if (s.gpu) {
       $("gpu-name").textContent = s.gpu.name;
       $("gpu-meta").textContent = `Driver ${s.gpu.driver} · power limit ${fmt(s.gpu.enforced_power_limit_w)} W (allowed ${fmt(s.gpu.min_power_limit_w)}–${fmt(s.gpu.max_power_limit_w)} W)`;
@@ -161,27 +161,31 @@
   async function startSession(demo) {
     let started;
     try {
-      started = await invoke("start_session", { targetFps: state.target, demo, eco: state.eco });
+      started = await invoke("start_session", { targetFps: state.target, demo, mode: state.mode });
     } catch (e) { toast(errText(e), true); return; }
+    const m = MODES[state.mode];
+    const active = state.mode !== "measure";
     state.demo = demo;
     state.startedAt = Date.now();
     spark.power = []; spark.need = [];
     $("live-label").textContent = demo ? "Demo session (simulated data)" : `Recording · target ${state.target} FPS`;
     $("live-sub").textContent = demo
       ? "A two-minute session replayed in about twelve seconds."
-      : state.eco
-        ? "Launch your game and play as usual. Eco mode adjusts only the power limit, and restores it when you stop."
+      : active
+        ? `Launch your game and play as usual. ${m.name} adjusts only the power limit, and restores it when you stop.`
         : "Launch your game and play as usual. Overwatt is only reading sensors.";
-    setBadge(state.eco);
+    setBadge(state.mode);
     $("live-warnings").replaceChildren();
-    $("eco-bar").hidden = !state.eco;
+    $("eco-bar").hidden = !active;
     $("eco-bar").classList.remove("off");
-    $("btn-eco-off").hidden = !state.eco;
-    $("eco-status").textContent = "Eco mode on · full power until the game runs above your target";
-    $("eco-hint").textContent = !state.eco ? ""
-      : started && started.hotkey ? `Restore full power anytime: ${started.hotkey}`
+    $("eco-bar").classList.toggle("perf", state.mode === "performance");
+    $("btn-eco-off").hidden = !active;
+    $("btn-eco-off").textContent = "Restore normal power";
+    $("eco-status").textContent = active ? `${m.name} on · ${m.waiting}` : "";
+    $("eco-hint").textContent = !active ? ""
+      : started && started.hotkey ? `Back to normal anytime: ${started.hotkey}`
       : demo ? "Demo session: nothing on your GPU is changed."
-      : `The escape hotkeys are in use by another app; use "Restore full power" instead.`;
+      : `The escape hotkeys are in use by another app; use "Restore normal power" instead.`;
     spark.limit = [];
     ["l-power", "l-fps", "l-util", "l-temp"].forEach((id) => ($(id).textContent = "–"));
     $("l-app").textContent = "waiting for a game…";
@@ -210,7 +214,7 @@
       $("l-needed").textContent = s.est_cap_w != null && s.power_w != null
         ? `≈ ${fmt(Math.max(0, s.power_w - s.est_cap_w))} W above what ${state.target} FPS needs` : "";
     }
-    if (state.eco) renderEco(live);
+    if (state.mode !== "measure") renderEco(live);
     const warn = $("live-warnings");
     if (live.warnings.length && !warn.childElementCount) {
       for (const w of live.warnings) {
@@ -246,44 +250,97 @@
     $("spark-area").setAttribute("d", line && first >= 0 ? `${line}L${x(spark.power.length - 1)},120L${x(first)},120Z` : "");
   }
 
+  /* ---------- modes ---------- */
+  const ESCAPE = "<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>E</kbd> (or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd>)";
+  const MODES = {
+    measure: {
+      name: "Measuring",
+      desc: "Reads sensors only. Nothing on your PC is changed.",
+    },
+    eco: {
+      name: "Eco mode",
+      desc: "Lowers the power limit while the game runs well above your target. Best for relaxed games.",
+      waiting: "normal power until the game runs above your target",
+      title: "Turn on eco mode?",
+      intro: "For this session only, Overwatt will lower your GPU's power limit while the game runs well above your target frame rate.",
+      confirm: "Turn on eco mode",
+      rules: [
+        "<b>Lower only.</b> Never above the limit you have now, never below the driver minimum.",
+        "<b>Frame rate first.</b> If FPS drops below your target, full power comes back instantly.",
+        "<b>Best for relaxed games.</b> With less power the GPU works at full load, so the game can respond slightly later. For fast-paced games, a frame cap is usually the better trade.",
+      ],
+    },
+    performance: {
+      name: "Performance mode",
+      desc: "Gives the GPU the most power the driver allows while you play, and goes back to normal at 80 °C.",
+      waiting: "normal limit until a game is running",
+      title: "Turn on performance mode?",
+      intro: "For this session only, Overwatt will raise your GPU's power limit to the highest value the driver allows for this card while a game is running.",
+      confirm: "Turn on performance mode",
+      rules: [
+        "<b>Within the manufacturer's range.</b> Never above the maximum the driver allows for your card. Voltage, clocks and fans stay untouched, and the card's own protections stay in charge.",
+        "<b>Temperature first.</b> At 80 °C the normal limit comes back at once, and stays until the GPU has cooled down.",
+        "<b>Honest gains.</b> Usually a few percent more FPS, and only when the power limit was holding the card back. Expect a little more heat and fan noise.",
+      ],
+    },
+  };
+  const COMMON_RULES = [
+    "<b>Nothing permanent.</b> The normal limit is restored when you stop, close Overwatt, or if it crashes. A restart also resets it.",
+    `<b>Escape hatch.</b> ${ESCAPE} restores the normal limit from inside any game.`,
+    "Never touches voltage, clocks, fans, drivers or the BIOS.",
+  ];
+
   /* The header badge always states what Overwatt is doing right now. */
-  function setBadge(ecoActive) {
+  function setBadge(mode) {
     const b = $("mode-badge");
-    b.classList.toggle("eco", ecoActive);
-    b.textContent = ecoActive ? "Eco mode active" : "Read-only";
-    b.title = ecoActive
-      ? "Eco mode is lowering the power limit when possible. It is restored when you stop."
-      : "Measuring only: no GPU, driver or system setting is changed.";
+    b.classList.toggle("eco", mode === "eco");
+    b.classList.toggle("perf", mode === "performance");
+    b.textContent = mode === "eco" ? "Eco mode active" : mode === "performance" ? "Performance mode active" : "Read-only";
+    b.title = mode === "measure" || !mode
+      ? "Measuring only: no GPU, driver or system setting is changed."
+      : "The power limit is managed for this session only. It is restored when you stop.";
   }
 
   function renderEco(live) {
     const bar = $("eco-bar");
-    setBadge(!!live.eco_active);
+    const m = MODES[state.mode];
+    setBadge(live.eco_active ? live.mode : "measure");
     if (!live.eco_active) {
       bar.classList.add("off");
-      $("eco-status").textContent = "Eco mode off · original power limit restored";
+      $("eco-status").textContent = `${m.name} off · normal power limit restored`;
       $("eco-hint").textContent = "Recording continues.";
       $("btn-eco-off").hidden = true;
       return;
     }
+    const temp = live.latest && live.latest.temp_c != null ? ` · GPU ${live.latest.temp_c} °C` : "";
     $("eco-status").textContent = live.eco_limit_w != null
-      ? `Eco mode on · power limit ${fmt(live.eco_limit_w)} W`
-      : "Eco mode on · full power until the game runs above your target";
+      ? `${m.name} on · power limit ${fmt(live.eco_limit_w)} W${state.mode === "performance" ? temp : ""}`
+      : `${m.name} on · ${m.waiting}${state.mode === "performance" ? temp : ""}`;
   }
 
   async function ecoOff() {
     try {
       await invoke("disable_eco");
-      toast("Full power restored. Recording continues.");
+      toast("Normal power limit restored. Recording continues.");
     } catch (e) { toast(errText(e), true); }
   }
 
-  /* Eco mode is opt-in: the switch asks for confirmation every time it is turned on. */
-  function setEco(on) {
-    state.eco = on;
-    $("eco-switch").checked = on;
+  /* Modes that change the power limit ask for confirmation every time they are chosen. */
+  function setMode(mode) {
+    state.mode = mode;
+    document.querySelectorAll("#mode-seg button").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.mode === mode)));
+    $("mode-desc").textContent = MODES[mode].desc;
   }
-  function askEco() {
+  let pendingMode = null;
+  function askMode(mode) {
+    const m = MODES[mode];
+    pendingMode = mode;
+    $("eco-title").textContent = m.title;
+    $("eco-intro").textContent = m.intro;
+    $("eco-confirm").textContent = m.confirm;
+    // Static, trusted strings only (no session data), so markup is fine here.
+    $("eco-rules").innerHTML = [...m.rules, ...COMMON_RULES].map((r) => `<li>${r}</li>`).join("");
     $("eco-modal").hidden = false;
     $("eco-confirm").focus();
   }
@@ -300,9 +357,9 @@
       show("home");
     } finally {
       $("btn-stop").disabled = false;
-      setBadge(false);
-      // Eco mode is opt-in per session: it never carries over to the next one.
-      setEco(false);
+      setBadge("measure");
+      // Modes are opt-in per session: they never carry over to the next one.
+      setMode("measure");
       document.querySelectorAll(".tab").forEach((b) => (b.disabled = false));
     }
   }
@@ -451,7 +508,7 @@
       const th = document.createElement("th");
       const d = sessionDate(x.id);
       th.append(cell("span", `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, "when"),
-        `${x.summary.eco ? "Eco mode" : "Measuring only"} · target ${fmt(x.summary.target_fps)} FPS · ${clock(x.summary.duration_s)}`);
+        `${x.summary.eco ? "Eco mode" : x.summary.performance ? "Performance mode" : "Measuring only"} · target ${fmt(x.summary.target_fps)} FPS · ${clock(x.summary.duration_s)}`);
       head.append(th);
     }
     head.append(cell("th", "Difference"));
@@ -499,11 +556,15 @@
   $("btn-stop").onclick = stopSession;
   $("btn-new").onclick = () => show("home");
   $("btn-export").onclick = exportReport;
-  $("eco-switch").onchange = (e) => {
-    if (e.target.checked) { e.target.checked = false; askEco(); } else setEco(false);
-  };
-  $("eco-cancel").onclick = () => { $("eco-modal").hidden = true; setEco(false); };
-  $("eco-confirm").onclick = () => { $("eco-modal").hidden = true; setEco(true); };
+  document.querySelectorAll("#mode-seg button").forEach((b) => {
+    b.onclick = () => {
+      const mode = b.dataset.mode;
+      if (mode === state.mode) return;
+      if (mode === "measure") setMode("measure"); else askMode(mode);
+    };
+  });
+  $("eco-cancel").onclick = () => { $("eco-modal").hidden = true; pendingMode = null; };
+  $("eco-confirm").onclick = () => { $("eco-modal").hidden = true; if (pendingMode) setMode(pendingMode); pendingMode = null; };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("eco-modal").hidden) $("eco-cancel").onclick(); });
   $("btn-eco-off").onclick = ecoOff;
   $("btn-compare").onclick = openCompare;
@@ -511,6 +572,7 @@
   $("btn-folder").onclick = () => invoke("open_sessions_folder").catch((e) => toast(errText(e), true));
 
   renderChips();
+  setMode("measure");
   loadStatus().then(() => show("home"));
   detectRefreshHz().then((hz) => {
     if (!hz) return;

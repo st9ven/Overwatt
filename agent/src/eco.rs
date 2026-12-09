@@ -35,8 +35,11 @@ const FLOOR_MARGIN_W: f64 = 10.0;
 pub struct Limits {
     /// Lowest limit the driver accepts.
     pub min_w: f64,
-    /// Limit active before eco mode started; eco never goes above it.
+    /// Limit active before the session started; eco never goes above it.
     pub ceiling_w: f64,
+    /// Highest limit the driver accepts; only performance mode goes up to it.
+    #[serde(default)]
+    pub max_w: f64,
 }
 
 /// What the controller wants done after a sample.
@@ -178,6 +181,7 @@ mod tests {
     const LIMITS: Limits = Limits {
         min_w: 100.0,
         ceiling_w: 225.0,
+        max_w: 248.0,
     };
 
     fn ctl() -> EcoController {
@@ -262,6 +266,7 @@ mod tests {
             Limits {
                 min_w: 100.0,
                 ceiling_w: 180.0,
+                max_w: 248.0,
             },
         );
         for i in 0..50 {

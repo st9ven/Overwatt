@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Static information about the GPU, read once at start-up.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GpuInfo {
     pub name: String,
     pub driver: String,
@@ -16,6 +16,11 @@ pub struct GpuInfo {
     pub default_power_limit_w: f64,
     /// Power limit currently enforced by the driver, in watts.
     pub enforced_power_limit_w: f64,
+    /// Fastest PCIe link the card and this PC support together (generation, lanes).
+    #[serde(default)]
+    pub max_pcie_gen: Option<u32>,
+    #[serde(default)]
+    pub max_pcie_width: Option<u32>,
 }
 
 /// One telemetry sample. Fields are optional because not every driver or
@@ -51,6 +56,17 @@ pub struct Sample {
     /// Stutters among those frames (see `frames::pacing`).
     #[serde(default)]
     pub stutters: Option<u32>,
+    /// The driver is holding clocks back to stay within the power limit.
+    #[serde(default)]
+    pub power_capped: Option<bool>,
+    /// The card is slowing itself down because of heat (or a hardware slowdown signal).
+    #[serde(default)]
+    pub thermal_throttled: Option<bool>,
+    /// PCIe link in use right now (it drops at idle to save power).
+    #[serde(default)]
+    pub pcie_gen: Option<u32>,
+    #[serde(default)]
+    pub pcie_width: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +147,9 @@ pub struct Summary {
     /// Present when eco mode was on during the session.
     #[serde(default)]
     pub eco: Option<crate::eco::EcoStats>,
+    /// Present when performance mode was on during the session.
+    #[serde(default)]
+    pub performance: Option<crate::perf::PerfStats>,
     /// Smoothness statistics, when frame times were available.
     #[serde(default)]
     pub pacing: Option<PacingSummary>,

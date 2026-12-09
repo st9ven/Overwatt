@@ -11,7 +11,7 @@ Recording a session, the CLI `observe` command and every report only **read**.
 
 | Rule | How it is guaranteed |
 |---|---|
-| Never changes GPU state | *Enforced*: no NVML setter, reset or clear may appear outside `agent/src/control.rs`, which is used only by eco mode. |
+| Never changes GPU state | *Enforced*: no NVML setter, reset or clear may appear outside `agent/src/control.rs`, which is used only by eco and performance mode. |
 | Never writes to the registry, drivers or BIOS | *Enforced*: registry APIs and `nvidia-smi` are banned from the code. |
 | Never touches games (no injection, overlay or DLL) | Frame rate comes from PresentMon, which listens to Windows' ETW events from outside the game process. |
 | No `unsafe` code in Overwatt | *Enforced*. |
@@ -54,12 +54,44 @@ Recovery is careful not to cause problems of its own. *Enforced and unit-tested*
 - It acts only if that GPU still has exactly the limit Overwatt last applied. After a reboot, a driver
   reset or a change made in another tool, the record is discarded and nothing is touched.
 - It never sets a value above the card's factory default, even if the record file was altered.
-- It never interferes with an eco session that is still running in another window.
+- It never interferes with an eco or performance session that is still running in another window.
+
+These layers protect performance mode in exactly the same way: a raised limit is undone like a lowered one.
 
 ### What eco mode does not promise
 
 - It does not add FPS. It keeps the frame rate at or above your target while using less power.
 - Lowering power makes the GPU work closer to 100% of its reduced budget, which can add a little input latency. For competitive games, a frame-rate cap is the better tool; Overwatt recommends one when it finds uncapped stretches.
+
+## Performance mode (opt-in, beta)
+
+Performance mode raises the GPU **power limit** to the highest value the driver allows for your card,
+only while a game is running and only during the session. The ceiling is the manufacturer's own:
+NVIDIA's driver refuses anything above it. It is the same single setting eco mode uses, moved the
+other way, and every rule of eco mode about ownership, other tools, the escape hatch and
+*Nothing is permanent* applies unchanged.
+
+| Rule | How it is guaranteed |
+|---|---|
+| **Opt-in, per session** | Off by default. The app asks for confirmation each time it is chosen and goes back to *Measure only* when the session ends; the CLI needs `--performance`. |
+| **Within the manufacturer's range** | *Enforced*: every value is clamped to `[limit active before, driver maximum]`, and the maximum is read from the driver itself, never typed in the code. |
+| **Temperature first** | *Enforced*: at 80 °C the normal limit comes back on that same sample. It stays for at least 60 seconds and until the GPU has cooled to 74 °C. The 80 °C value is pinned by the safety audit. |
+| **No sensor, no raise** | *Enforced*: if the temperature cannot be read, the GPU keeps its normal limit. Without a game presenting frames, too. |
+| **The card stays in charge** | Voltage, clocks, fans and the card's own thermal and power protections are never touched. A raised limit only lets the card use power budget it is already designed and rated for. |
+
+### What performance mode does not promise
+
+- Big gains. It helps only when the power limit was holding the card back, usually by a few percent.
+  The results say so plainly, including when the extra power went unused.
+- Silence. More power means more heat and fan noise while it is on.
+- It is not overclocking, and it is not meant for laptops running on battery.
+
+## Read-only PC checkup
+
+Every session, in any mode, also reports what limited the frame rate, using data the driver already
+exposes: GPU load (a game limited by the processor), whether the power limit or heat held clocks back,
+and whether the PCIe link ran slower than the card and the PC support. These checks only read; they
+tell you what to look at and change nothing.
 
 ## Privileges and files
 

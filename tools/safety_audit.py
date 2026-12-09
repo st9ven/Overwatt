@@ -4,8 +4,9 @@
 Overwatt makes two promises:
 
 1. Measuring never changes anything on the user's machine.
-2. Eco mode changes exactly one setting, the GPU power limit, from exactly one
-   module (agent/src/control.rs), and always puts it back.
+2. Eco mode and performance mode change exactly one setting, the GPU power limit,
+   from exactly one module (agent/src/control.rs), stay inside the range the driver
+   allows, and always put it back. Performance mode also yields to temperature.
 
 This script turns both into a CI gate. It scans the Rust sources (excluding
 unit tests and comments) and fails if any state-changing API appears outside
@@ -57,9 +58,16 @@ REQUIRED = [
     (CONTROL_FILE, r"impl Drop for NvmlPowerControl", "restore on drop and on panic unwinding"),
     (
         CONTROL_FILE,
-        r"\.clamp\(self\.min_mw\.min\(self\.original_mw\), self\.original_mw\)",
-        "lower-only clamp to [driver minimum, original limit]",
+        r"Direction::Lower => \(self\.min_mw\.min\(self\.original_mw\), self\.original_mw\)",
+        "eco mode clamp to [driver minimum, original limit]",
     ),
+    (
+        CONTROL_FILE,
+        r"Direction::Raise => \(self\.original_mw, self\.max_mw\.max\(self\.original_mw\)\)",
+        "performance mode clamp to [original limit, driver maximum]",
+    ),
+    (CONTROL_FILE, r"max_mw: constraints\.max_limit", "the upper bound comes from the driver itself"),
+    (CONTROL_FILE, r"\.clamp\(low, high\)", "every applied value goes through the clamp"),
     (CONTROL_FILE, r"write_record\(", "recovery file written before the first change"),
     (CONTROL_FILE, r"pub fn run_watchdog", "watchdog that restores if Overwatt dies"),
     (CONTROL_FILE, r"fn changed_by_someone_else", "step aside when another program changed the limit"),
@@ -73,6 +81,10 @@ REQUIRED = [
     (CONTROL_FILE, r"device_by_uuid", "recovery targets the same physical GPU"),
     ("recorder.rs", r"restore_or_warn\(", "restore when a session ends"),
     ("eco.rs", r"fps < target \* RESTORE_BELOW", "performance-first restore below target"),
+    ("perf.rs", r"pub const PERF_TEMP_LIMIT_C: f64 = 80\.0;", "temperature limit stays at 80 °C"),
+    ("perf.rs", r"if temp >= PERF_TEMP_LIMIT_C", "normal limit back at the temperature limit"),
+    ("perf.rs", r"temp_c\.filter\(", "no temperature reading, no raise"),
+    ("perf.rs", r"t < until \|\| temp > RESUME_C", "cooldown before raising again"),
 ]
 
 

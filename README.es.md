@@ -41,6 +41,8 @@
 
 **Modo eco (opcional).** Actívalo antes de empezar: mientras el juego vaya muy por encima de tu objetivo, Overwatt baja el límite de potencia de la tarjeta; si los FPS bajan, devuelve toda la potencia al instante. Al terminar, o si algo falla, el límite original vuelve. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> (o <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>) lo desactiva desde dentro de cualquier juego.
 
+Al iniciar una sesión eliges el modo: **Measure only** (solo mide, por defecto), **Eco** (ahorra energía bajando el límite de potencia mientras el juego va muy por encima de tu objetivo) o **Performance** (beta: da a la tarjeta la máxima potencia que permite su driver mientras juegas, y vuelve a lo normal a 80 °C). Los dos últimos son opcionales, solo duran la sesión y se restauran aunque el PC se cuelgue. Además, cada sesión revisa qué limita tus FPS (el procesador, el límite de potencia, el calor o el enlace PCIe), sin cambiar nada.
+
 Cada sesión muestra también el 1% low y los tirones (stutters) por minuto, para comprobar que ahorrar no te quitó fluidez. En **History** puedes marcar dos sesiones y compararlas lado a lado, por ejemplo el mismo juego con y sin modo eco.
 
 Las sesiones se guardan solo en tu PC (**History → Open folder** te lleva a ellas), y con **Save & share report** obtienes un informe HTML para compartir.

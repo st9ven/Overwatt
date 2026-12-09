@@ -63,7 +63,8 @@ With **eco mode** on, Overwatt acts on it: it lowers the power limit while the g
 
 ## Features
 
-- **Eco mode (opt-in).** Holds your target FPS on less power by trimming the power limit in real time. Lower-only, performance-first, restored on exit, crash or reboot, with a global escape hotkey. See [Safety](#safety).
+- **Three modes per session.** *Measure only* (default) reads sensors. *Eco* holds your target FPS on less power by trimming the power limit in real time. *Performance* (beta) gives the card the most power its driver allows while you play and goes back to normal at 80 °C. Both modes are opt-in, restored on exit, crash or reboot, and have a global escape hotkey. See [Safety](#safety).
+- **PC checkup.** Every session reports what limited your frame rate: the processor, the power limit, heat, or a PCIe link running slower than it should. Read-only: it tells you what to look at.
 - **Savings model.** Per-sample estimate of the power needed for a target FPS, bounded by the driver's real limits. Reported as watts, percent and kWh per year.
 - **Per-game frame rate.** Captured with Intel PresentMon through Windows ETW. Nothing is injected into the game: no overlay, no DLL, no access to the game process.
 - **Frame pacing.** 1% low frame rate and stutters per minute for every session, so you can check that saving power did not cost smoothness.
@@ -74,7 +75,7 @@ With **eco mode** on, Overwatt acts on it: it lowers the power limit while the g
 - **Desktop app.** Live power, FPS, load and temperature while you play; results, history and a one-click shareable report.
 - **CLI.** Scriptable sessions with JSON output, for benchmarking and automation.
 - **Self-contained reports.** One offline HTML file with interactive charts, light and dark themes.
-- **Safety you can audit.** Measuring never changes anything; eco mode changes only the power limit, from a single module, and CI fails if that ever stops being true.
+- **Safety you can audit.** Measuring never changes anything; eco and performance mode change only the power limit, from a single module, within the driver's range, and CI fails if that ever stops being true.
 
 <table>
   <tr>
@@ -121,7 +122,8 @@ overwatt observe --target-fps 144          # record until Ctrl+C
 overwatt observe --duration 600 --out runs # 10-minute run into ./runs
 overwatt observe --demo                    # simulated session, no GPU needed
 overwatt observe --target-fps 60 --eco     # eco mode (administrator terminal)
-overwatt restore                           # undo a limit left by an interrupted eco session
+overwatt observe --performance             # performance mode (administrator terminal)
+overwatt restore                           # undo a limit left by an interrupted session
 overwatt-report runs --open                # HTML report for the latest session
 ```
 
@@ -140,7 +142,8 @@ overwatt observe                        Record a session
     --gpu <n>                           GPU index (default 0)
     --demo                              Simulated session
     --eco                               Eco mode: lower the power limit above target, restore at the end
-overwatt restore                        Restore a power limit left by an interrupted eco session
+    --performance                       Performance mode: driver-maximum limit while gaming, normal at 80 °C
+overwatt restore                        Restore a power limit left by an interrupted session
 overwatt-report [session] [-o file] [--open]
 ```
 
@@ -161,6 +164,7 @@ overwatt/
 │     ├── frames      PresentMon CSV stream → FPS of the busiest foreground app
 │     ├── analysis    savings model and findings
 │     ├── eco         eco-mode decisions (pure, unit-tested)
+│     ├── perf        performance-mode decisions and the 80 °C guard (pure, unit-tested)
 │     ├── control     the only code that changes GPU state: power limit + restore layers
 │     └── recorder    sampling loop, crash-safe JSONL logging
 ├── app/      Tauri 2 desktop app: Rust commands + a dependency-free HTML/JS UI
@@ -212,6 +216,8 @@ Linux builds of the app need `libwebkit2gtk-4.1-dev` and `librsvg2-dev`; NVML te
 <summary><b>Can Overwatt damage my GPU or slow down my games?</b></summary>
 
 Measuring only reads sensors. Eco mode lowers the power limit, which is the opposite of overclocking: the card runs cooler and within its factory range. It gives full power back as soon as FPS drops below your target, and the original limit is restored when the session ends or on reboot.
+
+Performance mode raises the power limit, but only up to the maximum the driver itself allows for your card, never touches voltage, clocks or fans, and goes back to the normal limit at 80 °C. It is not overclocking: the card stays within what it is rated for, with its own protections in charge.
 </details>
 
 <details>
@@ -254,6 +260,7 @@ Not yet. Telemetry sits behind the `GpuSource` trait, so a new backend is a well
 - [x] **Frame pacing**: 1% low and stutters per minute in every session
 - [x] **Compare sessions**: the same game with and without eco mode, side by side
 - [x] **Frame cap advice**: two suggested caps per session, most saving and same feel
+- [x] **Performance mode** (beta) and a read-only **PC checkup** of what limits your FPS
 - [ ] **Session frame cap** (opt-in): apply the suggested cap during a session and restore it afterwards
 - [ ] **Hybrid advisor**: move light apps to the CPU's integrated graphics
 - [ ] AMD and Linux backends

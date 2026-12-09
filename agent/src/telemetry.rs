@@ -8,6 +8,7 @@
 use crate::control::DemoPowerControl;
 use crate::model::{GpuInfo, Sample};
 use nvml_wrapper::Nvml;
+use nvml_wrapper::bitmasks::device::ThrottleReasons;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 use std::sync::{Arc, Mutex};
 
@@ -53,6 +54,7 @@ impl GpuSource for NvmlSource {
                 max_power_limit_w: 0.0,
                 default_power_limit_w: 0.0,
                 enforced_power_limit_w: 0.0,
+                ..Default::default()
             };
         };
         let constraints = dev.power_management_limit_constraints().ok();
@@ -71,6 +73,8 @@ impl GpuSource for NvmlSource {
             enforced_power_limit_w: dev
                 .enforced_power_limit()
                 .map_or(0.0, |v| v as f64 / MW_TO_W),
+            max_pcie_gen: dev.max_pcie_link_gen().ok(),
+            max_pcie_width: dev.max_pcie_link_width().ok(),
         }
     }
 
@@ -83,6 +87,8 @@ impl GpuSource for NvmlSource {
         };
         let util = dev.utilization_rates().ok();
         let mem = dev.memory_info().ok();
+        // Read-only: why clocks are held back right now, as reported by the driver.
+        let reasons = dev.current_throttle_reasons().ok();
         Sample {
             t,
             power_w: dev.power_usage().ok().map(|mw| mw as f64 / MW_TO_W),
@@ -93,6 +99,16 @@ impl GpuSource for NvmlSource {
             mem_clock_mhz: dev.clock_info(Clock::Memory).ok(),
             vram_used_mb: mem.as_ref().map(|m| m.used / BYTES_TO_MB),
             vram_total_mb: mem.as_ref().map(|m| m.total / BYTES_TO_MB),
+            power_capped: reasons.map(|r| r.contains(ThrottleReasons::SW_POWER_CAP)),
+            thermal_throttled: reasons.map(|r| {
+                r.intersects(
+                    ThrottleReasons::SW_THERMAL_SLOWDOWN
+                        | ThrottleReasons::HW_THERMAL_SLOWDOWN
+                        | ThrottleReasons::HW_SLOWDOWN,
+                )
+            }),
+            pcie_gen: dev.current_pcie_link_gen().ok(),
+            pcie_width: dev.current_pcie_link_width().ok(),
             ..Default::default()
         }
     }
@@ -116,12 +132,17 @@ impl DemoSource {
 
     /// A demo GPU that reacts to eco mode, plus the control that drives it.
     pub fn with_eco() -> (Self, DemoPowerControl) {
+        Self::with_control(crate::control::Direction::Lower)
+    }
+
+    /// Demo source paired with a demo control that moves the limit in `direction`.
+    pub fn with_control(direction: crate::control::Direction) -> (Self, DemoPowerControl) {
         let shared = Arc::new(Mutex::new(None));
         let src = Self {
             step: 0,
             limit: Some(shared.clone()),
         };
-        (src, DemoPowerControl::new(shared))
+        (src, DemoPowerControl::with_direction(shared, direction))
     }
 
     /// Small deterministic jitter in [-1, 1] so charts look like real data.
@@ -150,6 +171,8 @@ impl GpuSource for DemoSource {
             max_power_limit_w: 248.0,
             default_power_limit_w: 225.0,
             enforced_power_limit_w: 225.0,
+            max_pcie_gen: Some(4),
+            max_pcie_width: Some(16),
         }
     }
 
@@ -207,6 +230,10 @@ impl GpuSource for DemoSource {
             vram_total_mb: Some(8192),
             fps: fps.map(|f| f + 3.0 * self.jitter(3)),
             app: app.map(str::to_owned),
+            power_capped: Some(limit.is_some_and(|l| l < power + 4.0)),
+            thermal_throttled: Some(false),
+            pcie_gen: Some(if busy { 4 } else { 1 }),
+            pcie_width: Some(16),
             ..Default::default()
         }
     }

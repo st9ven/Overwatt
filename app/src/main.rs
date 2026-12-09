@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use overwatt_core::control::{self, NvmlPowerControl, PowerControl, Watchdog};
+use overwatt_core::control::{self, Direction, NvmlPowerControl, PowerControl, Watchdog};
 use overwatt_core::model::{GpuInfo, Sample, Summary};
 use overwatt_core::recorder::{LiveState, Recorder, RecorderConfig, SessionResult};
 use overwatt_core::telemetry::{DemoSource, GpuSource, NvmlSource};
@@ -164,8 +164,14 @@ fn start_session(
     state: State<AppState>,
     target_fps: f64,
     demo: bool,
-    eco: bool,
+    mode: String,
 ) -> Result<SessionStart, String> {
+    let direction = match mode.as_str() {
+        "measure" => None,
+        "eco" => Some(Direction::Lower),
+        "performance" => Some(Direction::Raise),
+        other => return Err(format!("Unknown mode: {other}")),
+    };
     let mut slot = state.recorder.lock().map_err(|e| e.to_string())?;
     if slot.is_some() {
         return Err("A session is already running.".into());
@@ -174,16 +180,16 @@ fn start_session(
         return Err("Target FPS must be between 10 and 1000.".into());
     }
     let (source, power): (Box<dyn GpuSource + Send>, Option<Box<dyn PowerControl>>) =
-        match (demo, eco) {
-            (true, true) => {
-                let (src, ctl) = DemoSource::with_eco();
+        match (demo, direction) {
+            (true, Some(d)) => {
+                let (src, ctl) = DemoSource::with_control(d);
                 (Box::new(src), Some(Box::new(ctl)))
             }
-            (true, false) => (Box::new(DemoSource::new()), None),
-            (false, false) => (Box::new(NvmlSource::new(0)?), None),
-            (false, true) => {
-                // Takes the eco lock and undoes anything an interrupted session left behind.
-                let ctl = NvmlPowerControl::new(0, control::state_dir())?;
+            (true, None) => (Box::new(DemoSource::new()), None),
+            (false, None) => (Box::new(NvmlSource::new(0)?), None),
+            (false, Some(d)) => {
+                // Takes the lock and undoes anything an interrupted session left behind.
+                let ctl = NvmlPowerControl::new(0, control::state_dir(), d)?;
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 let dog = control::spawn_watchdog(&exe, &[WATCHDOG_ARG])?;
                 *state.watchdog.lock().map_err(|e| e.to_string())? = Some(dog);
@@ -211,7 +217,7 @@ fn start_session(
         }
     };
     let mut hotkey = None;
-    if eco {
+    if direction.is_some() {
         // Another app may already own a shortcut; the UI shows the one that worked,
         // or points to the button if none did.
         for key in PANIC_SHORTCUTS {

@@ -4,7 +4,7 @@
 //! changes any GPU, driver or system setting.
 
 use clap::{Parser, Subcommand};
-use overwatt_core::control::{NvmlPowerControl, PowerControl, spawn_watchdog};
+use overwatt_core::control::{Direction, NvmlPowerControl, PowerControl, spawn_watchdog};
 use overwatt_core::model::{Sample, Severity, Summary};
 use overwatt_core::recorder::{Recorder, RecorderConfig};
 use overwatt_core::telemetry::{DemoSource, GpuSource, NvmlSource};
@@ -58,8 +58,13 @@ enum Command {
         demo: bool,
         /// Eco mode: lower the GPU power limit while the game runs above the target,
         /// and restore it when the session ends. Needs administrator rights.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "performance")]
         eco: bool,
+        /// Performance mode: raise the power limit to the highest value the driver
+        /// allows while a game runs, back to normal at 80 °C, restored when the
+        /// session ends. Never touches voltage, clocks or fans. Needs administrator rights.
+        #[arg(long)]
+        performance: bool,
     },
     /// Restore a power limit left lowered by an eco session that did not end cleanly.
     Restore,
@@ -117,10 +122,11 @@ fn guided() {
         let target_fps = parse_target_fps(&ask(
             "Target FPS, usually your monitor's refresh rate [60]: ",
         ));
-        let eco = ask(
-            "Eco mode lowers the power limit while you play and restores it at the end. Enable it? [y/N]: ",
-        )
-        .eq_ignore_ascii_case("y");
+        let choice = ask(
+            "Mode: [1] measure only, [2] eco (lower power while above target), \
+             [3] performance (more power while gaming, back to normal at 80 °C) [1]: ",
+        );
+        let (eco, performance) = (choice == "2", choice == "3");
         println!("\nStart your game and play as usual.");
         println!("When you are done, come back to this window and press Ctrl+C.\n");
         observe(ObserveOpts {
@@ -132,6 +138,7 @@ fn guided() {
             out: PathBuf::from("sessions"),
             demo: false,
             eco,
+            performance,
         })
     })();
     if let Err(e) = result {
@@ -180,6 +187,7 @@ fn run(command: Command) -> Result<(), String> {
             out,
             demo,
             eco,
+            performance,
         } => observe(ObserveOpts {
             gpu,
             target_fps,
@@ -189,6 +197,7 @@ fn run(command: Command) -> Result<(), String> {
             out,
             demo,
             eco,
+            performance,
         }),
         Command::Restore => match overwatt_core::control::recover(&state_dir())? {
             Some(w) => {
@@ -196,7 +205,7 @@ fn run(command: Command) -> Result<(), String> {
                 Ok(())
             }
             None => {
-                println!("Nothing to restore: no eco session left the power limit lowered.");
+                println!("Nothing to restore: no session left the power limit changed.");
                 Ok(())
             }
         },
@@ -213,6 +222,7 @@ struct ObserveOpts {
     out: PathBuf,
     demo: bool,
     eco: bool,
+    performance: bool,
 }
 
 fn state_dir() -> PathBuf {
@@ -236,16 +246,21 @@ fn observe(o: ObserveOpts) -> Result<(), String> {
     {
         println!("Restored a power limit left by an earlier session ({w:.0} W).");
     }
+    let direction = match (o.eco, o.performance) {
+        (true, _) => Some(Direction::Lower),
+        (_, true) => Some(Direction::Raise),
+        _ => None,
+    };
     let (source, eco): (Box<dyn GpuSource + Send>, Option<Box<dyn PowerControl>>) =
-        match (o.demo, o.eco) {
-            (true, true) => {
-                let (src, ctl) = DemoSource::with_eco();
+        match (o.demo, direction) {
+            (true, Some(d)) => {
+                let (src, ctl) = DemoSource::with_control(d);
                 (Box::new(src), Some(Box::new(ctl)))
             }
-            (_, false) => (open_source(o.demo, o.gpu)?, None),
-            (false, true) => (
+            (_, None) => (open_source(o.demo, o.gpu)?, None),
+            (false, Some(d)) => (
                 open_source(false, o.gpu)?,
-                Some(Box::new(NvmlPowerControl::new(o.gpu, state_dir())?)),
+                Some(Box::new(NvmlPowerControl::new(o.gpu, state_dir(), d)?)),
             ),
         };
     // Real eco sessions are guarded by a watchdog process (see control.rs).
@@ -280,10 +295,15 @@ fn observe(o: ObserveOpts) -> Result<(), String> {
         simulated_tick: o.demo.then(|| Duration::from_millis(15)),
     };
 
-    let mode = if eco.is_some() {
-        "eco mode: power limit lowered only while above target, restored at the end"
-    } else {
-        "observe-only, nothing is changed"
+    let mode = match direction {
+        Some(Direction::Lower) => {
+            "eco mode: power limit lowered only while above target, restored at the end"
+        }
+        Some(Direction::Raise) => {
+            "performance mode: power limit raised within the driver's range while gaming, \
+             back to normal at 80 °C, restored at the end"
+        }
+        None => "observe-only, nothing is changed",
     };
     println!(
         "Overwatt {} | {} | target {:.0} FPS | {mode}",

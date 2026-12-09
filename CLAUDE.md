@@ -22,6 +22,7 @@ See README.md for the product, CONTRIBUTING.md and docs/architecture.md for the 
   `cargo test --workspace`,
   `ruff check . && ruff format --check .`, `pytest` (in `report/` and `tools/`) and `python tools/safety_audit.py`.
 - Measuring must stay strictly read-only. Only `agent/src/control.rs` may change GPU state, only the power
-  limit, only for eco mode, and every restore layer in SAFETY.md must keep working. Never weaken
-  `tools/safety_audit.py` to make a change pass.
+  limit, only for eco mode (lower) and performance mode (raise, within the driver's range, with the 80 °C
+  guard), and every restore layer in SAFETY.md must keep working. Never weaken `tools/safety_audit.py` to
+  make a change pass.
 - Reports stay single offline HTML files: Python stdlib only in `report/`, no dependencies in `app/ui/`.

@@ -1,10 +1,13 @@
 //! The ONLY module in Overwatt allowed to change GPU state, and only one setting:
-//! the board power limit, used by eco mode. `tools/safety_audit.py` fails the
-//! build if any other module calls a setter, or if this one calls anything but
-//! `set_power_management_limit`.
+//! the board power limit, used by eco mode and performance mode. `tools/safety_audit.py`
+//! fails the build if any other module calls a setter, or if this one calls anything
+//! but `set_power_management_limit`.
 //!
 //! Rules enforced here (see SAFETY.md):
-//! - Lower only: every value is clamped to `[driver minimum, limit active before eco]`.
+//! - One direction per session, fixed when the control is created:
+//!   eco ([`Direction::Lower`]) clamps every value to `[driver minimum, limit active before]`;
+//!   performance ([`Direction::Raise`]) clamps to `[limit active before, driver maximum]`,
+//!   the highest value the manufacturer allows for the card.
 //! - One owner: an OS file lock lets only one eco session run at a time.
 //! - Respect others: if anything else changes the limit (another tool, a driver
 //!   reset, a reboot), eco mode steps aside and never overwrites that change.
@@ -29,9 +32,19 @@ use std::sync::{Arc, Mutex};
 const RECOVERY_FILE: &str = "eco-recovery.json";
 const LOCK_FILE: &str = "eco.lock";
 
-/// Something that can lower and restore a GPU power limit.
+/// Which way a session may move the power limit. Fixed for the whole session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// Eco mode: never above the limit that was active before.
+    Lower,
+    /// Performance mode: never below the limit that was active before, never above the driver maximum.
+    Raise,
+}
+
+/// Something that can change and restore a GPU power limit.
 pub trait PowerControl: Send {
     fn limits(&self) -> Limits;
+    fn direction(&self) -> Direction;
     /// Apply a limit in watts; the value is clamped to [`PowerControl::limits`].
     fn apply_limit_w(&mut self, watts: f64) -> Result<(), String>;
     /// Put back the limit that was active before eco mode, unless something
@@ -181,6 +194,8 @@ pub struct NvmlPowerControl {
     uuid: String,
     original_mw: u32,
     min_mw: u32,
+    max_mw: u32,
+    direction: Direction,
     /// Limit applied by this session; `None` while the original limit is in place.
     last_applied_mw: Option<u32>,
     state_dir: PathBuf,
@@ -189,7 +204,7 @@ pub struct NvmlPowerControl {
 }
 
 impl NvmlPowerControl {
-    pub fn new(index: u32, state_dir: PathBuf) -> Result<Self, String> {
+    pub fn new(index: u32, state_dir: PathBuf, direction: Direction) -> Result<Self, String> {
         let lock = try_lock(&state_dir)?
             .ok_or("Eco mode is already running in another Overwatt window or terminal.")?;
         // Undo anything an interrupted session left before reading the "original" limit.
@@ -204,15 +219,16 @@ impl NvmlPowerControl {
         let original_mw = dev
             .enforced_power_limit()
             .map_err(|e| format!("cannot read the current power limit: {e}"))?;
-        let min_mw = dev
+        let constraints = dev
             .power_management_limit_constraints()
-            .map_err(|e| format!("this GPU does not support power limits: {e}"))?
-            .min_limit;
+            .map_err(|e| format!("this GPU does not support power limits: {e}"))?;
         Ok(Self {
             nvml,
             uuid,
             original_mw,
-            min_mw,
+            min_mw: constraints.min_limit,
+            max_mw: constraints.max_limit,
+            direction,
             last_applied_mw: None,
             state_dir,
             _lock: lock,
@@ -256,7 +272,12 @@ impl PowerControl for NvmlPowerControl {
         Limits {
             min_w: self.min_mw as f64 / 1000.0,
             ceiling_w: self.original_mw as f64 / 1000.0,
+            max_w: self.max_mw as f64 / 1000.0,
         }
+    }
+
+    fn direction(&self) -> Direction {
+        self.direction
     }
 
     fn apply_limit_w(&mut self, watts: f64) -> Result<(), String> {
@@ -266,8 +287,11 @@ impl PowerControl for NvmlPowerControl {
                 "the power limit was changed by another program; eco mode left it as it is".into(),
             );
         }
-        let mw = ((watts * 1000.0).round() as u32)
-            .clamp(self.min_mw.min(self.original_mw), self.original_mw);
+        let (low, high) = match self.direction {
+            Direction::Lower => (self.min_mw.min(self.original_mw), self.original_mw),
+            Direction::Raise => (self.original_mw, self.max_mw.max(self.original_mw)),
+        };
+        let mw = ((watts * 1000.0).round() as u32).clamp(low, high);
         // Record what is about to happen *before* changing anything.
         write_record(
             &self.state_dir,
@@ -283,7 +307,7 @@ impl PowerControl for NvmlPowerControl {
             }
             return Err(e);
         }
-        if mw < self.original_mw {
+        if mw != self.original_mw {
             self.last_applied_mw = Some(mw);
         } else {
             self.step_aside();
@@ -316,14 +340,20 @@ impl Drop for NvmlPowerControl {
 #[derive(Clone)]
 pub struct DemoPowerControl {
     limit: Arc<Mutex<Option<f64>>>,
+    direction: Direction,
 }
 
 impl DemoPowerControl {
     pub const MIN_W: f64 = 100.0;
     pub const CEILING_W: f64 = 225.0;
+    pub const MAX_W: f64 = 248.0;
 
     pub fn new(limit: Arc<Mutex<Option<f64>>>) -> Self {
-        Self { limit }
+        Self::with_direction(limit, Direction::Lower)
+    }
+
+    pub fn with_direction(limit: Arc<Mutex<Option<f64>>>, direction: Direction) -> Self {
+        Self { limit, direction }
     }
 
     /// Limit currently applied to the demo GPU; `None` means its original limit.
@@ -337,12 +367,20 @@ impl PowerControl for DemoPowerControl {
         Limits {
             min_w: Self::MIN_W,
             ceiling_w: Self::CEILING_W,
+            max_w: Self::MAX_W,
         }
     }
 
+    fn direction(&self) -> Direction {
+        self.direction
+    }
+
     fn apply_limit_w(&mut self, watts: f64) -> Result<(), String> {
-        let w = watts.clamp(Self::MIN_W, Self::CEILING_W);
-        *self.limit.lock().map_err(|e| e.to_string())? = (w < Self::CEILING_W).then_some(w);
+        let w = match self.direction {
+            Direction::Lower => watts.clamp(Self::MIN_W, Self::CEILING_W),
+            Direction::Raise => watts.clamp(Self::CEILING_W, Self::MAX_W),
+        };
+        *self.limit.lock().map_err(|e| e.to_string())? = (w != Self::CEILING_W).then_some(w);
         Ok(())
     }
 
@@ -452,6 +490,36 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    /// Performance mode crashed while the limit was raised: recovery brings back
+    /// the normal limit, exactly as for a lowered one.
+    #[test]
+    fn restores_a_raised_limit_after_a_crash() {
+        let dir = tmp("raised");
+        record(&dir, 225_000, 248_000);
+        let hw = gpu(248_000);
+        assert_eq!(recover_with(&dir, &hw).unwrap(), Some(225.0));
+        assert_eq!(*hw.applied.borrow(), vec![225_000]);
+        assert!(read_record(&dir).is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn demo_raise_stays_within_normal_and_driver_maximum() {
+        let shared = Arc::new(Mutex::new(None));
+        let mut c = DemoPowerControl::with_direction(shared.clone(), Direction::Raise);
+        c.apply_limit_w(1000.0).unwrap();
+        assert_eq!(*shared.lock().unwrap(), Some(DemoPowerControl::MAX_W));
+        c.apply_limit_w(10.0).unwrap();
+        assert_eq!(
+            *shared.lock().unwrap(),
+            None,
+            "never below the normal limit"
+        );
+        c.apply_limit_w(240.0).unwrap();
+        c.restore().unwrap();
+        assert_eq!(*shared.lock().unwrap(), None);
     }
 
     #[test]

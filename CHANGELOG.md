@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Mode picker**: choose *Measure only*, *Eco* or *Performance* for each session. Modes that change the
+  power limit ask for confirmation and go back to *Measure only* when the session ends.
+- **Performance mode** (beta, opt-in): raises the power limit to the highest value the driver allows for the
+  card while a game is running, only during the session. At 80 °C the normal limit comes back at once and
+  stays until the GPU has cooled to 74 °C (at least 60 s). No temperature reading or no game: normal limit.
+  Uses the same single setting and restore layers as eco mode. CLI: `overwatt observe --performance`.
+- **PC checkup** (read-only, every session): reports when the processor limits the game (low GPU load with a
+  free-moving frame rate), when the power limit held the card back, when it slowed down because of heat,
+  and when the PCIe link ran slower than the card and the PC support.
+- Safety audit: 7 more safeguards, including the performance clamp to the driver maximum and the pinned
+  80 °C limit.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added
